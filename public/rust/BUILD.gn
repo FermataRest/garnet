@@ -8,6 +8,7 @@ package("rust-crates-tests") {
   testonly = true
 
   deps = [
+    "algebra",
     "fdio",
     "fuchsia-async",
     "fuchsia-cobalt",
@@ -24,6 +25,7 @@ package("rust-crates-tests") {
     "mundane",
     "packet",
     "shared-buffer",
+    "text-format",
     "zerocopy",
   ]
 
