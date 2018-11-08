@@ -56,28 +56,61 @@ use std::sync::{Arc, Weak};
 /// routing commands to the appropriate HostAdapter
 
 pub struct HostDispatcher {}
+pub struct HostDispatcherHandle {}
+
+/// An Adapter Identifier
+pub struct AdapterId( String );
+
+/// A RemoteDevice Identifier
+pub struct DeviceId( String );
+
+type bt::Result<T> = std::result::Result<T,fidl_fuchsia_bluetooth::Error>
 
 impl HostDispatcher {
-    pub fn adapters(&self) -> fidl::Result<Vec<AdapterInfo>>;
+    // Adapter Management
+    pub fn adapters(&self) -> Vec<AdapterInfo>;
     pub fn active_adapter(&self) -> Option<AdapterInfo>;
-    pub fn set_active_adapter(&mut self, adapter_id: String) -> Status;
+    pub fn set_active_adapter(&mut self, id: AdapterId) -> bt::Result<()>;
 
+    // Device listing
     pub fn remote_devices(&self) -> Vec<RemoteDevice>;
 
-    pub async fn connect(&mut self, device_id: String) -> fidl::Result<Status>;
-    pub async fn disconnect(&mut self, device_id: String) -> fidl::Result<Status>;
-    pub async fn forget(&mut self, _device_id: String) -> fidl::Result<Status>; 
-    pub async fn set_name(&mut self, name: Option<String>) -> fidl::Result<Status>;
-    pub async fn start_discovery(&mut self) -> fidl::Result<(Status, Option<DiscoveryRequestToken>)>;
-    pub async fn set_discoverable(&mut self) -> fidl::Result<(Status, Option<DiscoverableRequestToken>)>;
+    // Device Control
+    pub async fn connect(&mut self, device_id: String) -> bt::Result<()>;
+    pub async fn disconnect(&mut self, device_id: String) -> bt::Result<()>;
+    pub async fn forget(&mut self, _device_id: String) -> bt::Result<()>;
 
-    pub fn set_pairing_delegate(&mut self, delegate: Option<PairingDelegateProxy>) -> bool;
+    // Adapter Control
+    pub async fn set_name(&mut self, name: Option<String>) -> bt::Result<()>;
+    pub async fn start_discovery(&mut self) -> bt::Result<(Status, Option<DiscoveryRequestToken>)>;
+    pub async fn set_discoverable(&mut self) -> bt::Result<(Status, Option<DiscoverableRequestToken>)>;
 
+    // System control
+    pub fn subscribe_device_events(&mut self, handle: Weak<ControlControlHandle>); // TODO can we take a channel instead of fidl handle?
+    // pub fn subscribe_device_events(&mut self, chan: Channel<RemoteDeviceEvent>);
     pub fn request_host_service(mut self, chan: fasync::Channel, service: HostService);
-
+    pub fn set_pairing_delegate(&mut self, delegate: Option<PairingDelegateProxy>) -> bool;
     pub fn set_io_capability(&mut self, input: InputCapabilityType, output: OutputCapabilityType);
 
-    pub fn add_event_listener(&mut self, handle: Weak<ControlControlHandle>);
-
+    // Bonding
     pub fn store_bond(&mut self, bond: BondingData) -> Result<(),Error>;
+}
+
+/// A token returned to someone who has requested discovery
+pub struct DiscoverySession {
+    dispatcher: HostDispatcherHandle
+}
+
+impl Drop for DiscoverySession {
+    fn drop(self) {
+        dispatcher.stop_discovery();
+    }
+}
+
+pub async fn start_discovery(&mut self) -> fidl::Result<(fidl_fuchsia_bluetooth::Status,Option<DiscoverySession>)> {
+    let session = DiscoverySession{ self.handle() }
+    for a in adapters() {
+        a.start_discovery()
+    }
+    session
 }
