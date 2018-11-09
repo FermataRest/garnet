@@ -2,37 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-/// THE NEW BT-GAP
-
-use crate::host_device::{self, HostDevice};
-use crate::services;
-use crate::store::stash::Stash;
-use crate::util;
 use failure::Error;
-use fidl;
-use fidl::encoding::OutOfLine;
-use fidl::endpoints::ServerEnd;
-use fidl_fuchsia_bluetooth{self, Status};
-use fidl_fuchsia_bluetooth_control::{
-    AdapterInfo,
-    ControlControlHandle,
-    PairingDelegateMarker,
-    PairingDelegateProxy,
-    InputCapabilityType,
-    OutputCapabilityType,
-    RemoteDevice
-};
-use fidl_fuchsia_bluetooth_bredr::ProfileMarker;
-use fidl_fuchsia_bluetooth_gatt::Server_Marker;
-use fidl_fuchsia_bluetooth_host::{HostProxy, BondingData};
-use fidl_fuchsia_bluetooth_le::{CentralMarker, PeripheralMarker};
-use fuchsia_bluetooth::{
-    self as bt,
-    bt_fidl_status,
-    error::Error as BTError,
-    util::clone_host_info,
-    util::clone_remote_device
-};
 use fuchsia_async::{self as fasync, TimeoutExt};
 use fuchsia_syslog::{fx_log, fx_log_err, fx_log_info, fx_log_warn};
 use fuchsia_vfs_watcher as vfs_watcher;
@@ -42,27 +12,45 @@ use fuchsia_zircon::Duration;
 use futures::TryStreamExt;
 use futures::{task::{LocalWaker, Waker}, Future, Poll, TryFutureExt};
 use parking_lot::RwLock;
-use slab::Slab;
 use std::collections::HashMap;
-use std::fs::File;
-use std::io;
 use std::marker::Unpin;
-use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 
+/// --- THE NEW BT-GAP ---
 
 /// The HostDispatcher acts as a proxy aggregating multiple HostAdapters
 /// It appears as a Host to higher level systems, and is responsible for
 /// routing commands to the appropriate HostAdapter
 
-pub struct HostDispatcher {}
+pub struct HostDispatcher {
+    // Adapters under management
+    adapters: HashMap<AdapterId, HostAdapter>
+
+    // Discovery
+    discovery: DiscoveryState;
+    discovery_clients: Set<DiscoveryClient>;
+
+    // Discoverable
+    discoverable: DiscoverableState;
+    discovery_clients: Set<DiscoverableRequest>;
+}
+enum DiscoveryState {
+    Discovering,
+    NotDiscovering
+}
+pub struct DiscoveryClient {}
 pub struct HostDispatcherHandle {}
+pub struct HostAdapter {}
 
 /// An Adapter Identifier
 pub struct AdapterId( String );
 
 /// A RemoteDevice Identifier
 pub struct DeviceId( String );
+
+enum BTError {
+    NoAdapter
+}
 
 type bt::Result<T> = std::result::Result<T,fidl_fuchsia_bluetooth::Error>
 
@@ -82,8 +70,8 @@ impl HostDispatcher {
 
     // Adapter Control
     pub async fn set_name(&mut self, name: Option<String>) -> bt::Result<()>;
-    pub async fn start_discovery(&mut self) -> bt::Result<(Status, Option<DiscoveryRequestToken>)>;
-    pub async fn set_discoverable(&mut self) -> bt::Result<(Status, Option<DiscoverableRequestToken>)>;
+    pub async fn start_discovery(&mut self) -> bt::Result<DiscoverySession>;
+    pub async fn set_discoverable(&mut self) -> DiscoverableRequest;
 
     // System control
     pub fn subscribe_device_events(&mut self, handle: Weak<ControlControlHandle>); // TODO can we take a channel instead of fidl handle?
@@ -107,10 +95,50 @@ impl Drop for DiscoverySession {
     }
 }
 
-pub async fn start_discovery(&mut self) -> fidl::Result<(fidl_fuchsia_bluetooth::Status,Option<DiscoverySession>)> {
-    let session = DiscoverySession{ self.handle() }
-    for a in adapters() {
+pub fn start_discovery(&mut self) -> bt::Result<DiscoverySession> {
+    if adapters.non_empty() {
+        self.discovery_clients += client; 
+        let session = DiscoverySession{ self.handle() }
+        if self.discovery == NotDiscovering {
+            self.enable_discovery()
+        }
+        Ok(session)
+    } else {
+        Err(BTError::NoAdapter)
+    }
+}
+
+pub fn enable_discovery(&mut self) {
+    for a in self.adapters() {
         a.start_discovery()
     }
-    session
+}
+
+pub fn disable_discovery(&mut self) {
+    for a in self.adapters() {
+        a.stop_discovery()
+    }
+}
+
+pub fn stop_discovery(&mut self) {
+    assert( self.discovery == Discovering || !self.discovery_clients.contains(client) );
+
+    self.discovery_clients -= client;
+    if discovery_clients.is_empty() {
+        self.disable_discovery()
+    }
+}
+
+pub fn rm_adapter(&mut self, adapter: HostAdapter) {
+    adapters -= adapter;
+
+    if adapters.empty() {
+        // terminate discovery
+        disable_discovery();
+        discovery_clients.notify(DiscoveryTerminated);
+    }
+}
+
+pub fn start_discoverable(&Mut self) -> DiscoverableRequest {
+    DiscoverableRequest{ self }
 }
