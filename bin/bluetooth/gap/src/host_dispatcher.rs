@@ -33,6 +33,8 @@ pub struct HostDispatcher {
     // Discoverable
     discoverable: DiscoverableState;
     discovery_clients: Set<DiscoverableRequest>;
+
+    subscribers: Vec<Listener>;
 }
 enum DiscoveryState {
     Discovering,
@@ -40,13 +42,6 @@ enum DiscoveryState {
 }
 pub struct DiscoveryClient {}
 pub struct HostDispatcherHandle {}
-pub struct HostAdapter {}
-
-/// An Adapter Identifier
-pub struct AdapterId( String );
-
-/// A RemoteDevice Identifier
-pub struct DeviceId( String );
 
 enum BTError {
     NoAdapter
@@ -129,7 +124,7 @@ pub fn stop_discovery(&mut self) {
     }
 }
 
-pub fn rm_adapter(&mut self, adapter: HostAdapter) {
+pub fn rm_adapter(&mut self, adapter: Adapter) {
     adapters -= adapter;
 
     if adapters.empty() {
@@ -141,4 +136,49 @@ pub fn rm_adapter(&mut self, adapter: HostAdapter) {
 
 pub fn start_discoverable(&Mut self) -> DiscoverableRequest {
     DiscoverableRequest{ self }
+}
+
+/// Set the active adapter for this HostDispatcher
+pub fn set_active_adapter(&mut self, id: AdapterId) -> Result<()> {
+    if self.adapters.contains_key(id) {
+        let current = self.active_adapter();
+        if current != id {
+            self.deactivate(current);
+        }
+        self.activate(id);
+        Ok(())
+    } else {
+        Err(MissingAdapter)
+    }
+}
+
+/// Used to set the pairing delegate. If there is a prior pairing delegate connected to the
+/// host it will fail. It checks if the existing stored connection is closed, and will
+/// overwrite it if so.
+// TODO - is this the right return type? Perhaps Result instead?
+// Should we be returning false if we successfully cleared the delegate?
+pub fn set_pairing_delegate(&mut self, delegate: Option<PairingDelegateProxy>) -> bool {
+    if self.pairing_delegate.exists(|d| !d.is_closed()) {
+        false
+    } else {
+        self.pairing_delegate = delegate;
+        delegate.is_some()
+    }
+}
+
+/// Add a new host to the dispatcher
+fn add_host(&mut self, id: AdapterId, host: Adapter) {
+    fx_log_info!("Host Adapter added: {:?}", host.read().get_info().identifier);
+    let info = host.get_info();
+    self.adapters.insert(id, host);
+
+    // Notify Control interface clients about the new device.
+    self.notify_event_listeners(|l| {
+        let _res = l.send_on_adapter_updated(&mut clone_host_info(&info));
+    });
+}
+
+/// Remove a host from the dispatcher
+fn rm_host(&mut self, id: AdapterId, host: Adapter) {
+    fx_log_info!("Host Adapter removed: {:?}", host.get_info().identifier);
 }
