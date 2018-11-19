@@ -18,21 +18,23 @@ use std::sync::{Arc, Weak};
 
 /// --- THE NEW BT-GAP ---
 
-/// The HostDispatcher acts as a proxy aggregating multiple HostAdapters
+/// The HostDispatcher acts as a proxy aggregating multiple Hosts
 /// It appears as a Host to higher level systems, and is responsible for
-/// routing commands to the appropriate HostAdapter
+/// routing commands to the appropriate Host
 
 pub struct HostDispatcher {
-    // Adapters under management
-    adapters: HashMap<AdapterId, HostAdapter>
+    // Bluetooth Hosts under management
+    hosts: HashMap<HostId, Host>
 
     // Discovery
     discovery: DiscoveryState;
     discovery_clients: Set<DiscoveryClient>;
 
-    // Discoverable
-    discoverable: DiscoverableState;
-    discovery_clients: Set<DiscoverableRequest>;
+    waiting_for_discovery: Vec<Oneshot::Sender<Result<()>>>
+
+    // // Discoverable
+    // discoverable: DiscoverableState;
+    // discovery_clients: Set<DiscoverableRequest>;
 
     subscribers: Vec<Listener>;
 }
@@ -49,11 +51,96 @@ enum BTError {
 
 type bt::Result<T> = std::result::Result<T,fidl_fuchsia_bluetooth::Error>
 
+/// A token returned to someone who has requested discovery
+pub struct DiscoverySession {
+    dispatcher: HostDispatcherHandle
+}
+
+impl Drop for DiscoverySession {
+    fn drop(self) {
+        dispatcher.stop_discovery();
+    }
+}
+
+impl HostDispatcher {
+    pub fn new() -> HostDispatcher { }
+
+    // TODO - what should this type signature be
+    //   pub fn start_discovery(&mut self) -> bt::Result<DiscoverySession> {
+    //
+    // We don't necessarily want to just be async, as we might not want to close
+    // over the host dispatcher - instead send messages?
+    //
+    // We could just wait for a DiscoveryStarted message
+    // What does the control fidl service method looks like?
+    // They need to wait for a response - perhaps register a listener?
+    pub fn start_discovery(&mut self) -> bt::Result<DiscoverySession> {
+        if hosts.non_empty() {
+            self.discovery_clients.push(client);
+            let session = DiscoverySession{ self.handle() }
+            if self.discovery == NotDiscovering {
+                self.enable_discovery()
+            }
+            Ok(session)
+        } else {
+            Err(BTError::NoAdapter)
+        }
+    }
+
+    pub fn enable_discovery(&mut self) {
+        // TODO - this should probably fail if *all* hosts fail to start_discovery
+        // as long as one succeeds, report success
+        for a in self.hosts() { a.start_discovery() }
+        self.discovery = Discovering;
+    }
+
+    pub fn disable_discovery(&mut self) {
+        for a in self.hosts() { a.stop_discovery() }
+        self.discovery = NotDiscovering;
+    }
+
+    pub fn stop_discovery(&mut self) {
+        assert!( self.discovery == Discovering || !self.discovery_clients.contains(client) );
+
+        self.discovery_clients -= client;
+        if discovery_clients.is_empty() { self.disable_discovery() }
+    }
+}
+
+#[cfg(test)]
+mod test {
+
+    #[test]
+    fn test_discovery() {
+        let hd = HostDispatcher::new();
+        hd.add_host(Host::fake());
+        let discovery = hd.start_discovery();
+        assert!(hd.discovery == Discovering);
+        Drop::drop(discovery);
+        assert!(hd.discovery == NotDiscovering);
+    }
+
+    #[test]
+    fn test_multi_discovery() {
+        let hd = HostDispatcher::new();
+        hd.add_host(Host::fake());
+        let discoveries = [1..3].map(|_| hd.start_discovery());
+        let (head, tail) = discoveries.randomize().split_at(1);
+        for d in tail {
+            Drop::drop(d);
+            assert!(hd.discovery == Discovering);
+        }
+        Drop::drop(head);
+        assert!(hd.discovery == NotDiscovering);
+    }
+}
+
+/*
 impl HostDispatcher {
     // Adapter Management
-    pub fn adapters(&self) -> Vec<AdapterInfo>;
+    pub fn hosts(&self) -> Vec<AdapterInfo>;
     pub fn active_adapter(&self) -> Option<AdapterInfo>;
-    pub fn set_active_adapter(&mut self, id: AdapterId) -> bt::Result<()>;
+    pub fn set_active_adapter(&mut self, id: HostId) -> bt::Result<()>;
 
     // Device listing
     pub fn remote_devices(&self) -> Vec<RemoteDevice>;
@@ -78,56 +165,12 @@ impl HostDispatcher {
     // Bonding
     pub fn store_bond(&mut self, bond: BondingData) -> Result<(),Error>;
 }
-
-/// A token returned to someone who has requested discovery
-pub struct DiscoverySession {
-    dispatcher: HostDispatcherHandle
-}
-
-impl Drop for DiscoverySession {
-    fn drop(self) {
-        dispatcher.stop_discovery();
-    }
-}
-
-pub fn start_discovery(&mut self) -> bt::Result<DiscoverySession> {
-    if adapters.non_empty() {
-        self.discovery_clients += client; 
-        let session = DiscoverySession{ self.handle() }
-        if self.discovery == NotDiscovering {
-            self.enable_discovery()
-        }
-        Ok(session)
-    } else {
-        Err(BTError::NoAdapter)
-    }
-}
-
-pub fn enable_discovery(&mut self) {
-    for a in self.adapters() {
-        a.start_discovery()
-    }
-}
-
-pub fn disable_discovery(&mut self) {
-    for a in self.adapters() {
-        a.stop_discovery()
-    }
-}
-
-pub fn stop_discovery(&mut self) {
-    assert( self.discovery == Discovering || !self.discovery_clients.contains(client) );
-
-    self.discovery_clients -= client;
-    if discovery_clients.is_empty() {
-        self.disable_discovery()
-    }
-}
+*/
 
 pub fn rm_adapter(&mut self, adapter: Adapter) {
-    adapters -= adapter;
+    hosts -= adapter;
 
-    if adapters.empty() {
+    if hosts.empty() {
         // terminate discovery
         disable_discovery();
         discovery_clients.notify(DiscoveryTerminated);
@@ -139,8 +182,8 @@ pub fn start_discoverable(&Mut self) -> DiscoverableRequest {
 }
 
 /// Set the active adapter for this HostDispatcher
-pub fn set_active_adapter(&mut self, id: AdapterId) -> Result<()> {
-    if self.adapters.contains_key(id) {
+pub fn set_active_adapter(&mut self, id: HostId) -> Result<()> {
+    if self.hosts.contains_key(id) {
         let current = self.active_adapter();
         if current != id {
             self.deactivate(current);
@@ -167,10 +210,10 @@ pub fn set_pairing_delegate(&mut self, delegate: Option<PairingDelegateProxy>) -
 }
 
 /// Add a new host to the dispatcher
-fn add_host(&mut self, id: AdapterId, host: Adapter) {
-    fx_log_info!("Host Adapter added: {:?}", host.read().get_info().identifier);
+fn add_host(&mut self, id: HostId, host: Adapter) {
+    fx_log_info!("Host added: {:?}", host.read().get_info().identifier);
     let info = host.get_info();
-    self.adapters.insert(id, host);
+    self.hosts.insert(id, host);
 
     // Notify Control interface clients about the new device.
     self.notify_event_listeners(|l| {
@@ -179,6 +222,6 @@ fn add_host(&mut self, id: AdapterId, host: Adapter) {
 }
 
 /// Remove a host from the dispatcher
-fn rm_host(&mut self, id: AdapterId, host: Adapter) {
-    fx_log_info!("Host Adapter removed: {:?}", host.get_info().identifier);
+fn rm_host(&mut self, id: HostId, host: Host) {
+    fx_log_info!("Host removed: {:?}", host.get_info().identifier);
 }

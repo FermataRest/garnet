@@ -1,8 +1,8 @@
-/// An Adapter Identifier
-pub struct AdapterId( String );
+/// A Host Identifier
+pub struct HostId( String );
 
-impl From<String> for AdapterId {
-    fn from(s: String) = { AdapterId( s ) }
+impl From<String> for HostId {
+    fn from(s: String) = { HostId( s ) }
 }
 
 /// A RemoteDevice Identifier
