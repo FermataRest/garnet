@@ -1,22 +1,27 @@
+//use fuchsia_async::{self as fasync, TimeoutExt};
 // Copyright 2018 The Fuchsia Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-use failure::Error;
-use fuchsia_async::{self as fasync, TimeoutExt};
-use fuchsia_syslog::{fx_log, fx_log_err, fx_log_info, fx_log_warn};
-use fuchsia_vfs_watcher as vfs_watcher;
-use fuchsia_vfs_watcher::{WatchEvent, WatchMessage};
-use fuchsia_zircon as zx;
-use fuchsia_zircon::Duration;
-use futures::TryStreamExt;
-use futures::{task::{LocalWaker, Waker}, Future, Poll, TryFutureExt};
-use parking_lot::RwLock;
+//use failure::Error;
+//use fuchsia_async::{self as fasync, TimeoutExt};
+//use fuchsia_syslog::{fx_log, fx_log_err, fx_log_info, fx_log_warn};
+//use fuchsia_vfs_watcher as vfs_watcher;
+//use fuchsia_vfs_watcher::{WatchEvent, WatchMessage};
+//use fuchsia_zircon as zx;
+//use fuchsia_zircon::Duration;
+//use futures::TryStreamExt;
+//use futures::{task::{LocalWaker, Waker}, Future, Poll, TryFutureExt};
+//use parking_lot::RwLock;
 use std::collections::HashMap;
-use std::marker::Unpin;
-use std::sync::{Arc, Weak};
+//use std::marker::Unpin;
+//use std::sync::{Arc, Weak};
 
+use crate::host::*;
+use crate::host::Host;
 use crate::types::bt;
+use crate::types::*;
+use crate::types::DiscoveryState::*;
 
 /// --- THE NEW BT-GAP ---
 
@@ -24,16 +29,16 @@ use crate::types::bt;
 /// It appears as a Host to higher level systems, and is responsible for
 /// routing commands to the appropriate Host
 
-pub struct HostDispatcher<H : Host> {
+pub struct HostDispatcher<H: Host> {
     /// Bluetooth Hosts under management
-    hosts: HashMap<HostId, H>;
+    hosts: HashMap<HostId, H>,
 
     /// Currently 'active' host
-    active_host: H;
+    active_host: Option<H>,
 
     // Discovery
-    discovery:          DiscoveryState;
-    discovery_clients:  Vec<DiscoveryClient>;
+    discovery:          DiscoveryState,
+    discovery_clients:  Vec<DiscoveryClient>,
 
     //waiting_for_discovery: Vec<Oneshot::Sender<Result<()>>>
 
@@ -48,22 +53,23 @@ pub struct DiscoveryClient {}
 pub struct HostDispatcherHandle {}
 
 /// A token returned to someone who has requested discovery
-pub struct DiscoverySession {
-    dispatcher: HostDispatcherHandle
+pub struct DiscoverySession<H: Host> {
+    dispatcher: HostDispatcher<H>, //HostDispatcherHandle
 }
 
-impl Drop for DiscoverySession {
-    fn drop(self) {
-        dispatcher.stop_discovery();
+impl<H: Host> Drop for DiscoverySession<H> {
+    fn drop(&mut self) {
+        self.dispatcher.stop_discovery();
     }
 }
 
-impl HostDispatcher {
-    pub fn new() -> HostDispatcher {
+impl<H: Host> HostDispatcher<H> {
+    pub fn new() -> HostDispatcher<H> {
         HostDispatcher {
-            hosts: HashMap::empty(),
+            hosts: HashMap::new(),
+            active_host: None,
             discovery: NotDiscovering,
-            discovery_clients: vec![];
+            discovery_clients: vec![],
         }
     }
 
@@ -76,36 +82,36 @@ impl HostDispatcher {
     // We could just wait for a DiscoveryStarted message
     // What does the control fidl service method looks like?
     // They need to wait for a response - perhaps register a listener?
-    pub fn start_discovery(&mut self) -> bt::Result<DiscoverySession> {
-        if hosts.non_empty() {
-            self.discovery_clients.push(client);
-            let session = DiscoverySession{ self.handle() }
+    pub fn start_discovery(&mut self) -> bt::Result<DiscoverySession<H>> {
+        if !self.hosts.is_empty() {
+            //self.discovery_clients.push(client);
+            let session = DiscoverySession { dispatcher: self.handle() };
             if self.discovery == NotDiscovering {
                 self.enable_discovery()
             }
             Ok(session)
         } else {
-            Err(BTError::NoAdapter)
+            Err(bt::Error::NoAdapter)
         }
     }
 
     pub fn enable_discovery(&mut self) {
         // TODO - this should probably fail if *all* hosts fail to start_discovery
         // as long as one succeeds, report success
-        for host in self.hosts() { host.start_discovery() }
+        for (_,host) in self.hosts { host.start_discovery(); }
         self.discovery = Discovering;
     }
 
     pub fn disable_discovery(&mut self) {
-        for host in self.hosts() { host.stop_discovery() }
+        for (_,host) in self.hosts { host.stop_discovery(); }
         self.discovery = NotDiscovering;
     }
 
     pub fn stop_discovery(&mut self) {
-        assert!( self.discovery == Discovering || !self.discovery_clients.contains(client) );
+        //assert!( self.discovery == Discovering || !self.discovery_clients.contains(client) );
 
-        self.discovery_clients -= client;
-        if discovery_clients.is_empty() { self.disable_discovery() }
+        //self.discovery_clients -= client;
+        if self.discovery_clients.is_empty() { self.disable_discovery() }
     }
 }
 
@@ -114,8 +120,8 @@ mod test {
 
     #[test]
     fn test_discovery() {
-        let dispatcher = HostDispatcher::new();
-        dispatcher.add_host(Host::fake());
+        let dispatcher = HostDispatcher::new::<Fake::Host>();
+        dispatcher.add_host(Fake::Host::new());
         let discovery = dispatcher.start_discovery();
         assert!(dispatcher.discovery == Discovering);
         Drop::drop(discovery);

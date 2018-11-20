@@ -2,21 +2,23 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-use crate::host_dispatcher::HostDispatcher;
-use crate::util::clone_host_state;
 use fidl_fuchsia_bluetooth_control::AdapterInfo;
-use fidl_fuchsia_bluetooth_control::PairingDelegateMarker;
-use fidl_fuchsia_bluetooth_control::{InputCapabilityType, OutputCapabilityType};
-use fuchsia_syslog::{fx_log, fx_log_err, fx_log_info};
+use fidl_fuchsia_bluetooth_host::HostProxy;
+//use fidl_fuchsia_bluetooth_control::PairingDelegateMarker;
+//use fidl_fuchsia_bluetooth_control::{InputCapabilityType, OutputCapabilityType};
+//use fuchsia_syslog::{fx_log, fx_log_err, fx_log_info};
 use std::path::PathBuf;
 
-use HostEvent::*;
+//use fidl_fuchsia_bluetooth_host::HostEvent::*;
 
 use futures::channel::oneshot;
 use futures::channel::oneshot::Receiver;
 
+use crate::types::bt;
+use crate::types::*;
+
 /// Type representing a BT Adapter with a loaded Host Device Driver
-struct FidlHost {}
+struct FidlHost {
     device_path: PathBuf,
     proxy: HostProxy,
     info: AdapterInfo,
@@ -131,12 +133,12 @@ trait Connectable {
     fn disconnect(remote_device: DeviceId);
 }
 
-trait Discovery {
+pub trait Discovery {
     fn start_discovery(&mut self) -> Receiver<bt::Result<()>>;
     fn stop_discovery(&self) -> Receiver<bt::Result<()>>;
 }
 
-trait Host : Discovery {
+pub trait Host : Discovery {
 }
 
 
@@ -144,6 +146,10 @@ trait Host : Discovery {
 mod Fake {
     /// A Fake Host for unit testing
     struct Host {}
+
+    impl Host {
+        pub fn new() -> Host { Host {} }
+    }
 }
 
 #[cfg(test)]
