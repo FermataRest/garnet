@@ -12,14 +12,18 @@ use std::path::PathBuf;
 
 use HostEvent::*;
 
+use futures::channel::oneshot;
+use futures::channel::oneshot::Receiver;
+
 /// Type representing a BT Adapter with a loaded Host Device Driver
-struct Host {}
+struct FidlHost {}
     device_path: PathBuf,
     proxy: HostProxy,
     info: AdapterInfo,
 }
 
-impl Host {
+/*
+impl FidlHost {
     // TODO - what is the right API for creation?
     pub async fn open(device_path: PathBuf) -> Result<Self> {}
 
@@ -34,7 +38,6 @@ impl Host {
         self.proxy.stop_discovery()
     }
 
-    /*
     pub fn set_host_pairing_delegate(
         &self,
         input: InputCapabilityType,
@@ -74,9 +77,10 @@ impl Host {
     pub fn enable_background_scan(&self, enable: bool) -> bt::Result<()> {
         self.proxy.enable_background_scan(enable)
     }
-    */
 }
+    */
 
+/*
 // TODO - This should perhaps be processed at the dispatcher level? Only the first requires
 // modifying the Host, and that could be done by the dispatcher?
 // TODO - OR, we could just forward everything that isn't an AdapterStateChanged?
@@ -95,6 +99,8 @@ pub async fn run_host(&mut self, event: HostEvent, dispatcher: HostDispatcher) -
             }
     };
 }
+*/
+
 /*
 trait HostLike {
     pub fn set_host_pairing_delegate( &self,
@@ -118,17 +124,38 @@ trait HostLike {
     pub fn set_discoverable(&self, discoverable: bool) -> Receiver<bt::Result<()>>;
     pub fn enable_background_scan(&self, enable: bool) -> bt::Result<()>;
 }
+*/
 
 trait Connectable {
-    pub fn connect(remote_device: DeviceId);
-    pub fn disconnect(remote_device: DeviceId);
+    fn connect(remote_device: DeviceId);
+    fn disconnect(remote_device: DeviceId);
 }
 
 trait Discovery {
-    pub fn start_discovery(&mut self) -> Receiver<bt::Result<()>>;
-    pub fn stop_discovery(&self) -> Receiver<bt::Result<()>>;
+    fn start_discovery(&mut self) -> Receiver<bt::Result<()>>;
+    fn stop_discovery(&self) -> Receiver<bt::Result<()>>;
 }
 
-trait Host : Connectable, Discovery {
+trait Host : Discovery {
 }
-*/
+
+
+#[cfg(test)]
+mod Fake {
+    /// A Fake Host for unit testing
+    struct Host {}
+}
+
+#[cfg(test)]
+impl Host for Fake::Host {
+    fn start_discovery(&mut self) -> Receiver<bt::Result<()>> {
+        let (sender,receiver) = oneshot::channel::<bt::Result<()>>();
+        let _ = sender.send(Ok(()));
+        receiver
+    }
+    fn stop_discovery(&self) -> Receiver<bt::Result<()>> {
+        let (sender,receiver) = oneshot::channel::<bt::Result<()>>();
+        let _ = sender.send(Ok(()));
+        receiver
+    }
+}

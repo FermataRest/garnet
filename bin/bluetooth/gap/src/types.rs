@@ -11,3 +11,16 @@ pub struct DeviceId( String );
 impl From<String> for DeviceId {
     fn from(s: String) = { DeviceId( s ) }
 }
+
+mod bt {
+    enum Error {
+        NoAdapter
+    }
+
+    type Result<T> = std::result::Result<T,Error>;
+}
+
+enum DiscoveryState {
+    Discovering,
+    NotDiscovering
+}

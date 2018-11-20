@@ -16,40 +16,36 @@ use std::collections::HashMap;
 use std::marker::Unpin;
 use std::sync::{Arc, Weak};
 
+use crate::types::bt;
+
 /// --- THE NEW BT-GAP ---
 
 /// The HostDispatcher acts as a proxy aggregating multiple Hosts
 /// It appears as a Host to higher level systems, and is responsible for
 /// routing commands to the appropriate Host
 
-pub struct HostDispatcher {
-    // Bluetooth Hosts under management
-    hosts: HashMap<HostId, Host>
+pub struct HostDispatcher<H : Host> {
+    /// Bluetooth Hosts under management
+    hosts: HashMap<HostId, H>;
+
+    /// Currently 'active' host
+    active_host: H;
 
     // Discovery
-    discovery: DiscoveryState;
-    discovery_clients: Set<DiscoveryClient>;
+    discovery:          DiscoveryState;
+    discovery_clients:  Vec<DiscoveryClient>;
 
-    waiting_for_discovery: Vec<Oneshot::Sender<Result<()>>>
+    //waiting_for_discovery: Vec<Oneshot::Sender<Result<()>>>
 
     // // Discoverable
     // discoverable: DiscoverableState;
     // discovery_clients: Set<DiscoverableRequest>;
 
-    subscribers: Vec<Listener>;
+    // subscribers: Vec<Listener>;
 }
-enum DiscoveryState {
-    Discovering,
-    NotDiscovering
-}
+
 pub struct DiscoveryClient {}
 pub struct HostDispatcherHandle {}
-
-enum BTError {
-    NoAdapter
-}
-
-type bt::Result<T> = std::result::Result<T,fidl_fuchsia_bluetooth::Error>
 
 /// A token returned to someone who has requested discovery
 pub struct DiscoverySession {
@@ -63,7 +59,13 @@ impl Drop for DiscoverySession {
 }
 
 impl HostDispatcher {
-    pub fn new() -> HostDispatcher { }
+    pub fn new() -> HostDispatcher {
+        HostDispatcher {
+            hosts: HashMap::empty(),
+            discovery: NotDiscovering,
+            discovery_clients: vec![];
+        }
+    }
 
     // TODO - what should this type signature be
     //   pub fn start_discovery(&mut self) -> bt::Result<DiscoverySession> {
@@ -90,12 +92,12 @@ impl HostDispatcher {
     pub fn enable_discovery(&mut self) {
         // TODO - this should probably fail if *all* hosts fail to start_discovery
         // as long as one succeeds, report success
-        for a in self.hosts() { a.start_discovery() }
+        for host in self.hosts() { host.start_discovery() }
         self.discovery = Discovering;
     }
 
     pub fn disable_discovery(&mut self) {
-        for a in self.hosts() { a.stop_discovery() }
+        for host in self.hosts() { host.stop_discovery() }
         self.discovery = NotDiscovering;
     }
 
@@ -112,28 +114,47 @@ mod test {
 
     #[test]
     fn test_discovery() {
-        let hd = HostDispatcher::new();
-        hd.add_host(Host::fake());
-        let discovery = hd.start_discovery();
-        assert!(hd.discovery == Discovering);
+        let dispatcher = HostDispatcher::new();
+        dispatcher.add_host(Host::fake());
+        let discovery = dispatcher.start_discovery();
+        assert!(dispatcher.discovery == Discovering);
         Drop::drop(discovery);
-        assert!(hd.discovery == NotDiscovering);
+        assert!(dispatcher.discovery == NotDiscovering);
     }
 
+    /*
     #[test]
     fn test_multi_discovery() {
-        let hd = HostDispatcher::new();
-        hd.add_host(Host::fake());
-        let discoveries = [1..3].map(|_| hd.start_discovery());
+        let dispatcher = HostDispatcher::new();
+        dispatcher.add_host(Host::fake());
+        let discoveries = [1..3].map(|_| dispatcher.start_discovery());
         let (head, tail) = discoveries.randomize().split_at(1);
         for d in tail {
             Drop::drop(d);
-            assert!(hd.discovery == Discovering);
+            assert!(dispatcher.discovery == Discovering);
         }
         Drop::drop(head);
-        assert!(hd.discovery == NotDiscovering);
+        assert!(dispatcher.discovery == NotDiscovering);
     }
+    */
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 /*
 impl HostDispatcher {
@@ -167,6 +188,7 @@ impl HostDispatcher {
 }
 */
 
+/*
 pub fn rm_adapter(&mut self, adapter: Adapter) {
     hosts -= adapter;
 
@@ -225,3 +247,4 @@ fn add_host(&mut self, id: HostId, host: Adapter) {
 fn rm_host(&mut self, id: HostId, host: Host) {
     fx_log_info!("Host removed: {:?}", host.get_info().identifier);
 }
+*/
