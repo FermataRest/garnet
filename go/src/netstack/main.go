@@ -7,6 +7,8 @@ package main
 import (
 	"flag"
 	"log"
+	"net/http"
+	_ "net/http/pprof"
 	"syscall/zx"
 	"syscall/zx/fidl"
 
@@ -147,6 +149,11 @@ func main() {
 		log.Fatal(err)
 	}
 	ns.filter = f
+
+	go func() {
+		log.Println("starting http pprof server on 0.0.0.0:6060")
+		log.Println(http.ListenAndServe("0.0.0.0:6060", nil))
+	}()
 
 	ctx.Serve()
 
