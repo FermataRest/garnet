@@ -172,7 +172,7 @@ interface AccountManager {
     //                       operation was successful.
     102: ProvisionNewAccount() -> (Status status, LocalAccountId? account_id);
 
- 
+
     // TODO(jsankey): Add methods to provision by authenticating directly to an
     //                existing Fuchsia account.
 
