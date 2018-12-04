@@ -17,6 +17,7 @@
 #include "garnet/drivers/bluetooth/lib/gap/low_energy_connection_manager.h"
 #include "garnet/drivers/bluetooth/lib/gap/remote_device_cache.h"
 #include "garnet/drivers/bluetooth/lib/gatt/gatt.h"
+#include "garnet/drivers/bluetooth/lib/hci/bredr_connector.h"
 #include "garnet/drivers/bluetooth/lib/sdp/server.h"
 #include "lib/fxl/macros.h"
 #include "lib/fxl/memory/weak_ptr.h"
@@ -243,6 +244,8 @@ class Adapter final {
   // TODO(armansito): Move hci::LowEnergyScanner here.
   std::unique_ptr<hci::LowEnergyAdvertiser> hci_le_advertiser_;
   std::unique_ptr<hci::LowEnergyConnector> hci_le_connector_;
+
+  std::unique_ptr<hci::BrEdrConnector> hci_bredr_connector_;
 
   // Objects that perform LE procedures.
   std::unique_ptr<LowEnergyDiscoveryManager> le_discovery_manager_;

@@ -93,9 +93,9 @@ impl HostDevice {
         self.host.add_bonded_devices(&mut bonds.iter_mut())
     }
 
-    pub fn set_connectable(&self, value: bool) -> impl Future<Output = fidl::Result<Status>> {
-        self.host.set_connectable(value)
-    }
+    //pub fn set_connectable(&self, value: bool) -> impl Future<Output = fidl::Result<Status>> {
+        //self.host.set_connectable(value)
+    //}
 
     pub fn stop_discovery(&self) -> impl Future<Output = fidl::Result<Status>> {
         self.host.stop_discovery()
@@ -105,9 +105,9 @@ impl HostDevice {
         self.host.set_discoverable(discoverable)
     }
 
-    pub fn enable_background_scan(&self, enable: bool) -> fidl::Result<()> {
-        self.host.enable_background_scan(enable)
-    }
+    //pub fn enable_background_scan(&self, enable: bool) -> fidl::Result<()> {
+        //self.host.enable_background_scan(enable)
+    //}
 }
 
 pub async fn run(hd: HostDispatcher, host: Arc<RwLock<HostDevice>>) -> fidl::Result<()> {

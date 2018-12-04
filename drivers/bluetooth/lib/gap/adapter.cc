@@ -537,6 +537,7 @@ void Adapter::InitializeStep4(InitializeCallback callback) {
       common::DeviceAddress(common::DeviceAddress::Type::kLEPublic,
                             state_.controller_address()),
       dispatcher_, std::move(incoming_conn_cb));
+  hci_bredr_connector_ = std::make_unique<hci::BrEdrConnector>(hci_, dispatcher_);
 
   // Initialize the LE manager objects
   le_discovery_manager_ = std::make_unique<LowEnergyDiscoveryManager>(
@@ -552,7 +553,9 @@ void Adapter::InitializeStep4(InitializeCallback callback) {
   if (state_.IsBREDRSupported()) {
     bredr_connection_manager_ = std::make_unique<BrEdrConnectionManager>(
         hci_, &device_cache_, data_domain_,
-        state_.features().HasBit(0, hci::LMPFeature::kInterlacedPageScan));
+        state_.features().HasBit(0, hci::LMPFeature::kInterlacedPageScan),
+        hci_bredr_connector_.get() // TODO(nickpollard) uh-oh, sharing unique_ptr?
+        );
 
     hci::InquiryMode mode = hci::InquiryMode::kStandard;
     if (state_.features().HasBit(0,
@@ -648,6 +651,7 @@ void Adapter::CleanUp() {
 
   hci_le_connector_ = nullptr;
   hci_le_advertiser_ = nullptr;
+  hci_bredr_connector_ = nullptr;
 
   // Clean up the data domain as it gets initialized by the Adapter.
   data_domain_->ShutDown();

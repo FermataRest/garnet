@@ -429,6 +429,7 @@ void HostServer::Connect(::fidl::StringPtr device_id,
   }
 
   if (!device->le()) {
+    /*
     // TODO(NET-411): implement BR/EDR connect
     // TODO(NET-411): If a dual-mode device, we attempt to connect both
     // protocols, and if either fails, close the other and return failure
@@ -436,6 +437,29 @@ void HostServer::Connect(::fidl::StringPtr device_id,
         NewFidlError(ErrorCode::NOT_SUPPORTED,
                      "Device does not support LowEnergy connections, and "
                      "outgoing Classic connections are not yet supported"));
+                     */
+    auto self = weak_ptr_factory_.GetWeakPtr();
+    auto on_complete = [self, callback = std::move(callback),
+                        peer_id = device_id.get()](auto status, auto conn_ref) {
+      if (!status) {
+        ZX_DEBUG_ASSERT(!conn_ref);
+        bt_log(TRACE, "bt-host", "failed to connect to connect to device (id %s)",
+              peer_id.c_str());
+        callback(fidl_helpers::StatusToFidl(status, "failed to connect"));
+      } else {
+        ZX_DEBUG_ASSERT(conn_ref);
+        // TODO(nickpollard)
+        //ZX_DEBUG_ASSERT(peer_id == conn_ref->device_identifier());
+        callback(Status());
+      }
+      if (self) {
+        // TODO(nickpollard)
+        //self->OnConnect(std::move(conn_ref), false);
+      }
+    };
+
+    adapter()->bredr_connection_manager()->Connect(device_id.get(),
+        std::move(on_complete));
     return;
   }
 

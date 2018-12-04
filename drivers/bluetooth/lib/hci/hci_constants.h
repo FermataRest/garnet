@@ -1233,7 +1233,7 @@ constexpr uint16_t kConnectionHandleMax = 0x0EFF;
 constexpr uint8_t kAdvertisingHandleMax = 0xEF;
 
 // The maximum value that can be set for the length of an Inquiry
-constexpr uint8_t kInquiryLengthMax = 0x30;
+constexpr uint8_t kInquiryLengthMax = 0x03;
 
 // Bit 15, or "Clock_Offset_Valid_Flag" of the 16-bit clock offset field.
 // Some HCI commands that require a clock offset expect this bit to be set (e.g.
@@ -1364,6 +1364,11 @@ enum class PacketTypeBits : uint16_t {
 };
 
 using PacketTypeType = uint16_t;
+
+enum class RoleSwitchBits : uint8_t {
+  kDisallowRoleSwitch = 0x0,
+  kAllowRoleSwitch = 0x1
+};
 
 }  // namespace hci
 }  // namespace btlib

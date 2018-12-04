@@ -494,8 +494,10 @@ impl HostDispatcher {
         await!(try_restore_bonds(host_device.clone(), self.clone(), &address))?;
 
         // TODO(NET-1445): Only the active host should be made connectable and scanning in the background.
-        await!(host_device.read().set_connectable(true)).map_err(|_| BTError::new("failed to set connectable"))?;
-        host_device.read().enable_background_scan(true).map_err(|_| BTError::new("failed to enable background scan"))?;
+        // TODO(nickpollard) don't set connectable
+        //await!(host_device.read().set_connectable(true)).map_err(|_| BTError::new("failed to set connectable"))?;
+        // TODO(nickpollard) don't enable backgroundscan
+        //host_device.read().enable_background_scan(true).map_err(|_| BTError::new("failed to enable background scan"))?;
 
         // Initialize bt-gap as this host's pairing delegate.
         start_pairing_delegate(self.clone(), host_device.clone())?;
@@ -514,6 +516,7 @@ impl HostDispatcher {
         let mut hd = self.state.write();
         let active_id = hd.active_id.clone();
 
+        // Get the host IDs that match `host_path`.
         // Get the host IDs that match `host_path`.
         let ids: Vec<String> = hd
             .host_devices

@@ -10,6 +10,7 @@
 #include "garnet/drivers/bluetooth/lib/data/domain.h"
 #include "garnet/drivers/bluetooth/lib/gap/bredr_interrogator.h"
 #include "garnet/drivers/bluetooth/lib/gap/remote_device.h"
+#include "garnet/drivers/bluetooth/lib/hci/bredr_connector.h"
 #include "garnet/drivers/bluetooth/lib/hci/command_channel.h"
 #include "garnet/drivers/bluetooth/lib/hci/connection.h"
 #include "garnet/drivers/bluetooth/lib/hci/control_packets.h"
@@ -26,6 +27,18 @@ namespace gap {
 class PairingDelegate;
 class RemoteDeviceCache;
 
+class BrEdrConnectionRef final {
+ public:
+  BrEdrConnectionRef() = default;
+
+  bool active() const { return false; }
+
+  // Destroying this object releases its reference to the underlying connection.
+  ~BrEdrConnectionRef() = default;
+};
+
+using BrEdrConnectionRefPtr = std::unique_ptr<BrEdrConnectionRef>;
+
 // Manages all activity related to connections in the BR/EDR section of the
 // controller, including whether the device can be connected to, incoming
 // connections, and initiating connections.
@@ -34,7 +47,8 @@ class BrEdrConnectionManager final {
   BrEdrConnectionManager(fxl::RefPtr<hci::Transport> hci,
                          RemoteDeviceCache* device_cache,
                          fbl::RefPtr<data::Domain> data_domain,
-                         bool use_interlaced_scan);
+                         bool use_interlaced_scan,
+                         hci::BrEdrConnector* connector);
   ~BrEdrConnectionManager();
 
   // Set whether this host is connectable
@@ -49,7 +63,59 @@ class BrEdrConnectionManager final {
   // Retrieves the device id that is connected to the connection |handle|.
   std::string GetPeerId(hci::ConnectionHandle handle) const;
 
+  using ConnectionResultCallback =
+      fit::function<void(hci::Status, BrEdrConnectionRefPtr)>;
+  bool Connect(const std::string& device_identifier,
+               ConnectionResultCallback callback);
+
  private:
+  class PendingRequestData {
+   public:
+    PendingRequestData(const common::DeviceAddress& address,
+                       ConnectionResultCallback first_callback);
+    PendingRequestData() = default;
+    ~PendingRequestData() = default;
+
+    PendingRequestData(PendingRequestData&&) = default;
+    PendingRequestData& operator=(PendingRequestData&&) = default;
+
+    void AddCallback(ConnectionResultCallback cb) {
+      callbacks_.push_back(std::move(cb));
+    }
+
+    // Notifies all elements in |callbacks| with |status| and the result of
+    // |func|.
+    using RefFunc = fit::function<BrEdrConnectionRefPtr()>;
+    void NotifyCallbacks(hci::Status status, const RefFunc& func);
+
+    const common::DeviceAddress& address() const { return address_; }
+
+   private:
+    common::DeviceAddress address_;
+    std::list<ConnectionResultCallback> callbacks_;
+
+    FXL_DISALLOW_COPY_AND_ASSIGN(PendingRequestData);
+  };
+
+  class BrEdrConnection {
+    public:
+      BrEdrConnection(const std::string& id,
+                      std::unique_ptr<hci::Connection> link)
+      : id_(id),
+        link_(std::move(link)) {}
+      BrEdrConnection() = default;
+      ~BrEdrConnection() = default;
+
+      BrEdrConnection(BrEdrConnection&&) = default;
+      BrEdrConnection& operator=(BrEdrConnection&&) = default;
+
+      const std::string& device_id() const { return id_; }
+      hci::Connection* link() const { return link_.get(); }
+    private:
+      std::string id_;
+      std::unique_ptr<hci::Connection> link_;
+  };
+
   // Reads the controller page scan settings.
   void ReadPageScanSettings();
 
@@ -80,6 +146,33 @@ class BrEdrConnectionManager final {
   // Called when an User Confirmation Reqeust event is received.
   void OnUserConfirmationRequest(const hci::EventPacket& event);
 
+  // Called by |connector_| when a new locally initiated BrEdr connection has 
+  // been created.
+  void RegisterLocalInitiatedLink(hci::ConnectionPtr link);
+  void TryCreateNextConnection();
+  void OnConnectResult(const std::string& device_identifier, hci::Status status, hci::ConnectionPtr link);
+  BrEdrConnectionRefPtr AddConnectionRef(const std::string& device_id);
+  void RequestCreateConnection(RemoteDevice* peer);
+  void InitializeConnection(common::DeviceAddress addr, std::unique_ptr<hci::Connection> link);
+
+  // Updates |cache_| with the given |link| and returns the corresponding
+  // RemoteDevice.
+  //
+  // Creates a new RemoteDevice if |link| matches a peer that did not
+  // previously exist in the cache. Otherwise this updates and returns an
+  // existing RemoteDevice.
+  //
+  // The returned device is marked as non-temporary and its connection
+  // parameters are updated.
+  //
+  // Called by RegisterLocalInitiatedLink().
+  RemoteDevice* UpdateRemoteDeviceWithLink(const hci::Connection& link);
+
+  using ConnectionMap =
+  std::unordered_map<hci::ConnectionHandle, BrEdrConnection>;
+
+  ConnectionMap::iterator FindConnection(const std::string& device_id);
+
   fxl::RefPtr<hci::Transport> hci_;
   std::unique_ptr<hci::SequentialCommandRunner> hci_cmd_runner_;
 
@@ -94,7 +187,7 @@ class BrEdrConnectionManager final {
   BrEdrInterrogator interrogator_;
 
   // Holds the connections that are active.
-  std::unordered_map<hci::ConnectionHandle, hci::ConnectionPtr> connections_;
+  ConnectionMap connections_;
 
   // Handler ID for connection events
   hci::CommandChannel::EventHandlerId conn_complete_handler_id_;
@@ -111,6 +204,15 @@ class BrEdrConnectionManager final {
   uint16_t page_scan_window_;
   hci::PageScanType page_scan_type_;
   bool use_interlaced_scan_;
+
+  // Outstanding connection requests based on remote device ID.
+  std::unordered_map<std::string, PendingRequestData> pending_requests_;
+
+  std::unique_ptr<hci::BrEdrConnector> connector_;
+
+  // Time after which a connection attempt is considered to have timed out. This
+  // is configurable to allow unit tests to set a shorter value.
+  int64_t request_timeout_ms_;
 
   // The dispatcher that all commands are queued on.
   async_dispatcher_t* dispatcher_;

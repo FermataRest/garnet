@@ -241,7 +241,7 @@ class BrEdrConnectionManagerTest : public TestingBase {
     data_domain_ = data::testing::FakeDomain::Create();
     data_domain_->Initialize();
     connection_manager_ = std::make_unique<BrEdrConnectionManager>(
-        transport(), device_cache_.get(), data_domain_, true);
+        transport(), device_cache_.get(), data_domain_, true, nullptr /* TODO(nickpollard) */);
 
     StartTestDevice();
   }
