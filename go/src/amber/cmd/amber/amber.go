@@ -54,7 +54,7 @@ func main() {
 	readExtraFlags()
 
 	flag.Parse()
-
+hi hi hi
 	// The source dir is where we store our database of sources. Because we
 	// don't currently have a mechanism to run "post-install" scripts,
 	// we'll use the existence of the data dir to signify if we need to
