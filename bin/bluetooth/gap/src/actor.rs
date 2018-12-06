@@ -39,3 +39,42 @@ fn newHostDispatcher() {
     let hd = HostDispatcher()
     spawnActor(hd)
 }
+
+struct ActorCell<A: Actor> {
+    actor: A;
+    inbox: Channel<A::Message>
+}
+
+trait GenActor {
+    fn update(self)
+}
+
+impl GenActor for ActorCell<A> {
+    fn update(self) {
+        inbox.foreach(|msg| update(self.actor, msg));
+    }
+}
+
+/*
+   An Actor System, which contains multiple actors which can all be
+   executed via a single executor
+   */
+struct System {
+    actors: Vec<GenActor>
+}
+
+impl System {
+    fn spawn<A: Actor>(self) {
+        self.actors.push(GenActor{ A::new(), Channel::<A::Message>::new() });
+    }
+
+    fn run_singlethreaded(self, executor) {}
+    fn run(self, executor) {
+        /*
+           This could just repeatedly select the first available
+           mailbox and run that actor to produce a future
+
+           However, what about multi-threading?
+           */
+    }
+}
