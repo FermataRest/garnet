@@ -18,5 +18,11 @@ mod types;
 mod host;
 
 fn main() -> Result<(), Error> {
+    let dispatcher = HostDispatcher::new();
+    let fidl_server = FidlServer::new(Dispatcher);
+    let device_watcher = DeviceWatcher::new(dispatcher);
+
+    Executor::run(dispatcher, fidl_server, device_watcher);
+
     Ok(())
 }
