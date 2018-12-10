@@ -16,7 +16,10 @@
 use std::collections::HashMap;
 //use std::marker::Unpin;
 //use std::sync::{Arc, Weak};
+use futures::channel::mpsc;
 
+use crate::actor::System;
+use crate::actor::Actor;
 use crate::host::*;
 use crate::host::Host;
 use crate::types::bt;
@@ -54,12 +57,13 @@ pub struct HostDispatcherHandle {}
 
 /// A token returned to someone who has requested discovery
 pub struct DiscoverySession<H: Host> {
-    dispatcher: HostDispatcher<H>, //HostDispatcherHandle
+    //dispatcher: Arc<HostDispatcher<H>>, //HostDispatcherHandle
+    dispatcher: mpsc::UnboundedSender<HostDispatcherMsg<H>>
 }
 
 impl<H: Host> Drop for DiscoverySession<H> {
     fn drop(&mut self) {
-        self.dispatcher.stop_discovery();
+        self.dispatcher.unbounded_send(HostDispatcherMsg::StopDiscovery);
     }
 }
 
@@ -73,6 +77,10 @@ impl<H: Host> HostDispatcher<H> {
         }
     }
 
+    fn handle(&self) -> mpsc::UnboundedSender<HostDispatcherMsg<H>> {
+        unreachable!()
+    }
+
     // TODO - what should this type signature be
     //   pub fn start_discovery(&mut self) -> bt::Result<DiscoverySession> {
     //
@@ -84,8 +92,7 @@ impl<H: Host> HostDispatcher<H> {
     // They need to wait for a response - perhaps register a listener?
     pub fn start_discovery(&mut self) -> bt::Result<DiscoverySession<H>> {
         if !self.hosts.is_empty() {
-            //self.discovery_clients.push(client);
-            let session = DiscoverySession { dispatcher: self.handle() };
+            let session = DiscoverySession { dispatcher: self.handle() }; // TODO - need access to our sender!
             if self.discovery == NotDiscovering {
                 self.enable_discovery()
             }
@@ -95,15 +102,15 @@ impl<H: Host> HostDispatcher<H> {
         }
     }
 
-    pub fn enable_discovery(&mut self) {
+    fn enable_discovery(&mut self) {
         // TODO - this should probably fail if *all* hosts fail to start_discovery
         // as long as one succeeds, report success
-        for (_,host) in self.hosts { host.start_discovery(); }
+        for (_,host) in self.hosts.iter_mut() { host.start_discovery(); }
         self.discovery = Discovering;
     }
 
-    pub fn disable_discovery(&mut self) {
-        for (_,host) in self.hosts { host.stop_discovery(); }
+    fn disable_discovery(&mut self) {
+        for (_,host) in self.hosts.iter_mut() { host.stop_discovery(); }
         self.discovery = NotDiscovering;
     }
 
@@ -115,6 +122,28 @@ impl<H: Host> HostDispatcher<H> {
     }
 }
 
+pub enum HostDispatcherMsg<H: Host> {
+    StartDiscovery(mpsc::UnboundedSender<bt::Result<DiscoverySession<H>>>),
+    StopDiscovery,
+}
+
+impl<H: Host + Send + Sync> Actor for HostDispatcher<H> {
+    type Message = HostDispatcherMsg<H>;
+
+    fn update(&mut self, msg: Self::Message, system: System) {
+        match msg {
+            HostDispatcherMsg::StartDiscovery(sender) => {
+                let session = self.start_discovery();
+                sender.unbounded_send(session);
+            }
+            HostDispatcherMsg::StopDiscovery => {
+                self.stop_discovery();
+            }
+        }
+    }
+}
+
+/*
 #[cfg(test)]
 mod test {
 
@@ -144,8 +173,7 @@ mod test {
     }
     */
 }
-
-
+*/
 
 
 

@@ -7,9 +7,11 @@ use futures::task::Poll;
 use futures::task::LocalWaker;
 use core::pin::Pin;
 use std::sync::Arc;
-use std::sync::RwLock;
+//use std::sync::RwLock;
+use parking_lot::RwLock;
+use fuchsia_async as fasync;
 
-trait Actor {
+pub trait Actor {
     type Message: Send + Sync;
 
 /*
@@ -75,23 +77,23 @@ impl<A: Actor> ActorProc for ActorCell<A> {
    */
 
 #[derive(Clone)]
-struct System {
+pub struct System {
     inner: Arc<RwLock<SystemInner>>
 }
 
 impl System {
-    fn spawn<A: Actor + 'static>(&mut self, a: A) -> mpsc::UnboundedSender<A::Message> {
+    pub fn spawn<A: Actor + 'static>(&mut self, a: A) -> mpsc::UnboundedSender<A::Message> {
         let (sender, receiver) = mpsc::unbounded::<A::Message>();
         let b: Box<dyn ActorProc> = Box::new(ActorCell{ actor: a, inbox: receiver, system: self.clone() });
-        self.inner.write().unwrap().spawn(b);
+        self.inner.write().spawn(b);
         sender
     }
 
-    fn run(self, executor: Executor) -> Result<(),Error> {
-        self.inner.write().unwrap().run(executor)
+    pub fn run(self, executor: fasync::Executor) -> Result<(),Error> {
+        self.inner.write().run(executor)
     }
 
-    fn new() -> System {
+    pub fn new() -> System {
         System { inner: Arc::new(RwLock::new(SystemInner::new())) }
     }
 
@@ -99,7 +101,7 @@ impl System {
 
 struct SystemInner {
     actors: Vec<ActorStream>,
-    executor: Option<Executor>
+    executor: Option<fasync::Executor>
 }
 
 impl SystemInner {
@@ -118,7 +120,7 @@ impl SystemInner {
         self.actors.push(ActorStream{ inner: actor })
     }
 
-    fn run(&mut self, executor: Executor) -> Result<(),Error> {
+    fn run(&mut self, executor: fasync::Executor) -> Result<(),Error> {
         if self.executor.is_some() {
             return Err(err_msg("Actor System is already running"));
         }
@@ -127,12 +129,13 @@ impl SystemInner {
             for _a in self.actors.iter() {
                 //ex.spawn(runActor(a, self));
             }
-            ex.run_until_stalled();
+            //ex.run_until_stalled();
         }
         Ok(())
     }
 }
 
+/*
 fn main() {
     println!("Hello, world!");
 
@@ -142,6 +145,7 @@ fn main() {
     let _ = hello.unbounded_send(String::from("World"));
     let _ = system.run(executor);
 }
+*/
 
 struct Hello {}
 
@@ -153,10 +157,11 @@ impl Actor for Hello {
     }
 }
 
+/*
 struct Executor {
 }
 
 impl Executor {
     fn run_until_stalled(&self) {}
 }
-
+*/

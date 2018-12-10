@@ -18,7 +18,7 @@ use crate::types::bt;
 use crate::types::*;
 
 /// Type representing a BT Adapter with a loaded Host Device Driver
-struct FidlHost {
+pub struct FidlHost {
     device_path: PathBuf,
     proxy: HostProxy,
     info: AdapterInfo,
@@ -141,11 +141,24 @@ pub trait Discovery {
 pub trait Host : Discovery {
 }
 
+impl Discovery for FidlHost {
+    fn start_discovery(&mut self) -> Receiver<bt::Result<()>> {
+        let (_, receiver) = oneshot::channel();
+        receiver
+    }
+    fn stop_discovery(&self) -> Receiver<bt::Result<()>> {
+        let (_, receiver) = oneshot::channel();
+        receiver
+    }
+}
+
+impl Host for FidlHost {}
+
 
 #[cfg(test)]
 mod Fake {
     /// A Fake Host for unit testing
-    struct Host {}
+    pub struct Host {}
 
     impl Host {
         pub fn new() -> Host { Host {} }
@@ -153,7 +166,7 @@ mod Fake {
 }
 
 #[cfg(test)]
-impl Host for Fake::Host {
+impl Discovery for Fake::Host {
     fn start_discovery(&mut self) -> Receiver<bt::Result<()>> {
         let (sender,receiver) = oneshot::channel::<bt::Result<()>>();
         let _ = sender.send(Ok(()));
@@ -164,4 +177,8 @@ impl Host for Fake::Host {
         let _ = sender.send(Ok(()));
         receiver
     }
+}
+
+#[cfg(test)]
+impl Host for Fake::Host {
 }

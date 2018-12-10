@@ -11,18 +11,34 @@
     async_await
 )]
 
-use failure::Error;
+use failure::{Error, ResultExt};
+use fuchsia_async as fasync;
 
+mod actor;
+mod host;
 mod host_dispatcher;
 mod types;
-mod host;
+
+use crate::host_dispatcher::*;
+use crate::host::*;
+use crate::actor::System;
 
 fn main() -> Result<(), Error> {
+    let mut executor = fasync::Executor::new().context("Error creating executor")?;
+    let mut system = System::new();
+    let dispatcher = system.spawn(HostDispatcher::<FidlHost>::new());
+    //let fidl_server = system.spawn(FidlServer::new(dispatcher));
+    //let device_watcher = DeviceWatcher::new(dispatcher);
+
+    system.run(executor);
+
+    /*
     let dispatcher = HostDispatcher::new();
     let fidl_server = FidlServer::new(Dispatcher);
     let device_watcher = DeviceWatcher::new(dispatcher);
 
     Executor::run(dispatcher, fidl_server, device_watcher);
+    */
 
     Ok(())
 }
