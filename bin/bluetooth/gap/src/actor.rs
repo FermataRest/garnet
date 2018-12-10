@@ -1,80 +1,162 @@
+#![feature(async_await, await_macro, futures_api, pin, arbitrary_self_types)]
+use failure::Error;
+use failure::err_msg;
+use futures::channel::mpsc;
+use futures::{Stream};
+use futures::task::Poll;
+use futures::task::LocalWaker;
+use core::pin::Pin;
+use std::sync::Arc;
+use std::sync::RwLock;
 
 trait Actor {
-    type Message;
+    type Message: Send + Sync;
 
 /*
-   Could have this be Envelope<Message>, to allow some standard
-   headers.
+   Could have this be Envelope<Message>, to allow some standard headers.
 
-   Could do it via message traits ala Actix
-
-   What about types responders? What do I send as the message target?
-
-   Perhaps just route via oneshot channels?
+   Could do it via message traits ala Actix What about types responders?
+   What do I send as the message target? Perhaps just route via oneshot channels?
    */
-    fn update(&mut self, msg: Message);
-}
-
-// This could be a stream to run until exhaustion?
-fn runActor<A : Actor>(a: A, msgs: Receiver<A::Message>)
-
-fn spawnActor<A : Actor>(a: A) -> Sender<A::Message) {
-    let (sender, receiver) = mpsc::new();
-    runActor(a, receiver);
-    sender
-}
-
-impl Actor for HostDispatcher {
-    type Message = HostDispatcherMessage;
-
-    fn update(&mut self, msg: HostDispatcherMessage) {
-        match msg {
-            StartDiscovery(sender) => sender.push(self.startDiscovery())
-            StopDiscovery(sender) => sender.push(self.stopDiscoery())
-        }
-    }
-}
-
-fn newHostDispatcher() {
-    let hd = HostDispatcher()
-    spawnActor(hd)
+    fn update(&mut self, msg: Self::Message, system: System);
+    // TODO - handle errors by returning a result?
+    // Then can terminate actors if they return an error?
+    // Or terminate the whole system?
+    // fn update(&mut self, msg: Message, system: System) -> Result<(),Error>;
 }
 
 struct ActorCell<A: Actor> {
-    actor: A;
-    inbox: Channel<A::Message>
+    actor: A,
+    inbox: mpsc::UnboundedReceiver<A::Message>,
+    system: System
 }
 
-trait GenActor {
-    fn update(self)
+trait ActorProc {
+    fn run_next(&mut self, lw: &LocalWaker) -> Poll<Option<()>>;
 }
 
-impl GenActor for ActorCell<A> {
-    fn update(self) {
-        inbox.foreach(|msg| update(self.actor, msg));
+struct ActorStream {
+    inner: Box<dyn ActorProc>
+}
+
+impl Stream for ActorStream {
+  type Item = ();
+  fn poll_next(self: Pin<&mut Self>, lw: &LocalWaker) -> Poll<Option<Self::Item>> {
+      Pin::get_mut(self).inner.run_next(lw)
+  }
+}
+
+impl<A: Actor> ActorProc for ActorCell<A> {
+    fn run_next(&mut self, lw: &LocalWaker) -> Poll<Option<()>> {
+        let inbox = Pin::new(&mut self.inbox);
+        match inbox.poll_next(lw) {
+            Poll::Ready(Some(msg)) => Poll::Ready(Some(self.actor.update(msg, self.system.clone()))),
+            Poll::Ready(None) => Poll::Ready(None),
+            Poll::Pending => Poll::Pending
+        }
     }
 }
 
 /*
    An Actor System, which contains multiple actors which can all be
-   executed via a single executor
+   executed via a single executor.
+
+   This should include being executed in a multi-threaded scenerio, in which case
+   we want to ensure that each actor is only executed on a single thread at a time.
+
+   * In theory each actor being processed is a stream of incoming messages
+   * for_each-ing the stream gives a future per actor
+   * which should become a task per actor in the executor
+   * The system can just for-each each actor and then join the futures
+   * But what about dynamic spawning?
+    * With a handle to the system, actors can spawn more actors
+    * 
+
    */
+
+#[derive(Clone)]
 struct System {
-    actors: Vec<GenActor>
+    inner: Arc<RwLock<SystemInner>>
 }
 
 impl System {
-    fn spawn<A: Actor>(self) {
-        self.actors.push(GenActor{ A::new(), Channel::<A::Message>::new() });
+    fn spawn<A: Actor + 'static>(&mut self, a: A) -> mpsc::UnboundedSender<A::Message> {
+        let (sender, receiver) = mpsc::unbounded::<A::Message>();
+        let b: Box<dyn ActorProc> = Box::new(ActorCell{ actor: a, inbox: receiver, system: self.clone() });
+        self.inner.write().unwrap().spawn(b);
+        sender
     }
 
-    fn run_singlethreaded(self, executor) {}
-    fn run(self, executor) {
-        /*
-           This could just repeatedly select the first available
-           mailbox and run that actor to produce a future
+    fn run(self, executor: Executor) -> Result<(),Error> {
+        self.inner.write().unwrap().run(executor)
+    }
 
-           However, what about multi-threading?
-           */
+    fn new() -> System {
+        System { inner: Arc::new(RwLock::new(SystemInner::new())) }
+    }
+
+}
+
+struct SystemInner {
+    actors: Vec<ActorStream>,
+    executor: Option<Executor>
+}
+
+impl SystemInner {
+    fn new() -> SystemInner {
+        SystemInner {
+            actors: vec![],
+            executor: None
+        }
+    }
+    fn spawn(&mut self, actor: Box<dyn ActorProc>) {
+        /*
+        if let Some(executor) = self.executor {
+            executor.spawn(runActor(a, self));
+        }
+        */
+        self.actors.push(ActorStream{ inner: actor })
+    }
+
+    fn run(&mut self, executor: Executor) -> Result<(),Error> {
+        if self.executor.is_some() {
+            return Err(err_msg("Actor System is already running"));
+        }
+        self.executor = Some(executor);
+        if let Some(ref ex) = self.executor {
+            for _a in self.actors.iter() {
+                //ex.spawn(runActor(a, self));
+            }
+            ex.run_until_stalled();
+        }
+        Ok(())
     }
 }
+
+fn main() {
+    println!("Hello, world!");
+
+    let mut system = System::new();
+    let hello = system.spawn(Hello{});
+    let executor = Executor{};
+    let _ = hello.unbounded_send(String::from("World"));
+    let _ = system.run(executor);
+}
+
+struct Hello {}
+
+impl Actor for Hello {
+    type Message = String;
+
+    fn update(&mut self, msg: Self::Message, _system: System) {
+        println!("Hello, {}", msg);
+    }
+}
+
+struct Executor {
+}
+
+impl Executor {
+    fn run_until_stalled(&self) {}
+}
+
