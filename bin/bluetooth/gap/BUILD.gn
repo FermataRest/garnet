@@ -38,7 +38,7 @@ rustc_binary("bin") {
   ]
 }
 
-package("bt-gap-new") {
+package("gap") {
   deps = [
     ":bin",
   ]
@@ -47,8 +47,8 @@ package("bt-gap-new") {
 
   meta = [
     {
-      path = rebase_path("meta/bt-gap-new.cmx")
-      dest = "bt-gap-new.cmx"
+      path = rebase_path("meta/gap.cmx")
+      dest = "gap.cmx"
     },
   ]
 }
