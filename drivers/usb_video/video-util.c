@@ -33,8 +33,8 @@ zx_status_t usb_video_negotiate_probe(
   // See UVC 1.5 Spec. 4.2.1 Interface Control Requests.
   status = usb_control(usb, USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE,
                        USB_VIDEO_SET_CUR, USB_VIDEO_VS_PROBE_CONTROL << 8,
-                       vs_interface_num, proposal, sizeof(*proposal),
-                       ZX_TIME_INFINITE, NULL);
+                       vs_interface_num, ZX_TIME_INFINITE,
+                       proposal, sizeof(*proposal), NULL, 0, NULL);
   if (status != ZX_OK)
     goto out;
 
@@ -44,8 +44,8 @@ zx_status_t usb_video_negotiate_probe(
   zxlogf(TRACE, "usb_video_negotiate_probe: PROBE_CONTROL GET_CUR\n");
   status = usb_control(usb, USB_DIR_IN | USB_TYPE_CLASS | USB_RECIP_INTERFACE,
                        USB_VIDEO_GET_CUR, USB_VIDEO_VS_PROBE_CONTROL << 8,
-                       vs_interface_num, out_result, sizeof(*out_result),
-                       ZX_TIME_INFINITE, &out_length);
+                       vs_interface_num, ZX_TIME_INFINITE,  NULL, 0,
+                       out_result, sizeof(*out_result), &out_length);
   if (status != ZX_OK) {
     goto out;
   }
@@ -73,7 +73,7 @@ zx_status_t usb_video_negotiate_commit(
   zx_status_t status = usb_control(
       usb, USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE,
       USB_VIDEO_SET_CUR, USB_VIDEO_VS_COMMIT_CONTROL << 8, vs_interface_num,
-      ctrls, sizeof(*ctrls), ZX_TIME_INFINITE, NULL);
+      ZX_TIME_INFINITE, ctrls, sizeof(*ctrls), NULL, 0, NULL);
   if (status == ZX_ERR_IO_REFUSED || status == ZX_ERR_IO_INVALID) {
     // clear the stall/error
     usb_reset_endpoint(usb, 0);
