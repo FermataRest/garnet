@@ -1,9 +1,11 @@
 /// A Host Identifier
 #[derive(PartialEq,Eq,Hash)]
-pub struct HostId( String );
+pub struct HostId{
+    uuid: String
+}
 
 impl From<String> for HostId {
-    fn from(s: String) -> HostId { HostId( s ) }
+    fn from(uuid: String) -> HostId { HostId{ uuid } }
 }
 
 /// A RemoteDevice Identifier
@@ -15,7 +17,8 @@ impl From<String> for DeviceId {
 
 pub mod bt {
     pub enum Error {
-        NoAdapter
+        NoAdapter,
+        BadResponseFromAdapter
     }
 
     pub type Result<T> = std::result::Result<T,Error>;

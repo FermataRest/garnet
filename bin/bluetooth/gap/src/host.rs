@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+use fuchsia_async as fasync;
 use fidl_fuchsia_bluetooth_control::AdapterInfo;
 use fidl_fuchsia_bluetooth_host::HostProxy;
 //use fidl_fuchsia_bluetooth_control::PairingDelegateMarker;
@@ -9,20 +10,94 @@ use fidl_fuchsia_bluetooth_host::HostProxy;
 //use fuchsia_syslog::{fx_log, fx_log_err, fx_log_info};
 use std::path::PathBuf;
 
-//use fidl_fuchsia_bluetooth_host::HostEvent::*;
+use fidl_fuchsia_bluetooth_host::HostEvent::*;
 
+use futures::future::FutureExt;
 use futures::channel::oneshot;
 use futures::channel::oneshot::Receiver;
 
 use crate::types::bt;
 use crate::types::*;
 
+/// A type that supports controlling discovery
+pub trait Discovery {
+    fn start_discovery(&mut self) -> Receiver<bt::Result<()>>;
+    fn stop_discovery(&self) -> Receiver<bt::Result<()>>;
+}
+
+/// A type that represents the BT Host subsystem
+pub trait Host : Discovery {}
+
+
 /// Type representing a BT Adapter with a loaded Host Device Driver
 pub struct FidlHost {
     device_path: PathBuf,
     proxy: HostProxy,
-    info: AdapterInfo,
+    info: AdapterInfo
 }
+
+struct HostListener {}
+
+// TODO - This should perhaps be processed at the dispatcher level? Only the first requires
+// modifying the Host, and that could be done by the dispatcher?
+// TODO - OR, we could just forward everything that isn't an AdapterStateChanged?
+pub async fn run_host(&mut self, event: HostEvent, dispatcher: HostDispatcher) -> fidl::Result<()> {
+    dispatcher.send(HostEvent(event)
+}
+
+impl Discovery for FidlHost {
+    fn start_discovery(&mut self) -> Receiver<bt::Result<()>> {
+        let (sender, receiver) = oneshot::channel::<bt::Result<()>>();
+        // TODO - what happens if send fails?
+        fasync::spawn(self.proxy.start_discovery().map(|r| {let _todo = sender.send(r.map_err(fidl_err_to_bt).map(|_| ()));}));
+        receiver
+    }
+    fn stop_discovery(&self) -> Receiver<bt::Result<()>> {
+        let (sender, receiver) = oneshot::channel::<bt::Result<()>>();
+        // TODO - what happens if send fails?
+        fasync::spawn(self.proxy.stop_discovery().map(|r| { let _todo = sender.send(r.map_err(fidl_err_to_bt).map(|_| ()));}));
+        receiver
+    }
+}
+
+fn fidl_err_to_bt(_err: fidl::Error) -> bt::Error {
+  bt::Error::BadResponseFromAdapter
+}
+
+impl Host for FidlHost {}
+
+#[cfg(test)]
+mod Fake {
+    /// A Fake Host for unit testing
+    pub struct Host {}
+
+    impl Host {
+        pub fn new() -> Host { Host {} }
+    }
+}
+
+#[cfg(test)]
+impl Discovery for Fake::Host {
+    fn start_discovery(&mut self) -> Receiver<bt::Result<()>> {
+        let (sender,receiver) = oneshot::channel::<bt::Result<()>>();
+        let _ = sender.send(Ok(()));
+        receiver
+    }
+    fn stop_discovery(&self) -> Receiver<bt::Result<()>> {
+        let (sender,receiver) = oneshot::channel::<bt::Result<()>>();
+        let _ = sender.send(Ok(()));
+        receiver
+    }
+}
+
+#[cfg(test)]
+impl Host for Fake::Host { }
+
+
+
+
+
+
 
 /*
 impl FidlHost {
@@ -32,13 +107,6 @@ impl FidlHost {
     pub fn path(&self) -> &Path { &self.device_path }
 
     pub fn get_info(&self) -> &AdapterInfo { &self.info }
-
-    pub async fn start_discovery(&mut self) -> bt::Result<()> {
-        self.proxy.start_discovery()
-    }
-    pub async fn stop_discovery(&self) -> bt::Result<()> {
-        self.proxy.stop_discovery()
-    }
 
     pub fn set_host_pairing_delegate(
         &self,
@@ -83,27 +151,6 @@ impl FidlHost {
     */
 
 /*
-// TODO - This should perhaps be processed at the dispatcher level? Only the first requires
-// modifying the Host, and that could be done by the dispatcher?
-// TODO - OR, we could just forward everything that isn't an AdapterStateChanged?
-pub async fn run_host(&mut self, event: HostEvent, dispatcher: HostDispatcher) -> fidl::Result<()> {
-    match event {
-        // On adapter state changes, we want to update our internal state
-        OnAdapterStateChanged{ state } => {
-            self.info.state = Some(Box::new(clone_host_state(&state)));
-        }
-        // On everything else, we forward to the dispatcher?
-        OnDeviceUpdated{ device } => dispatcher.on_device_updated(device),
-        OnDeviceRemoved{ identifier } => dispatcher.on_device_removed(identifier),
-        OnNewBondingData{ data } => 
-            if let Err(e) = dispatcher.store_bond(data) {
-                fx_log_err!("Failed to persist bonding data: {:#?}", e);
-            }
-    };
-}
-*/
-
-/*
 trait HostLike {
     pub fn set_host_pairing_delegate( &self,
         input: InputCapabilityType, output: OutputCapabilityType,
@@ -133,52 +180,4 @@ trait Connectable {
     fn disconnect(remote_device: DeviceId);
 }
 
-pub trait Discovery {
-    fn start_discovery(&mut self) -> Receiver<bt::Result<()>>;
-    fn stop_discovery(&self) -> Receiver<bt::Result<()>>;
-}
 
-pub trait Host : Discovery {
-}
-
-impl Discovery for FidlHost {
-    fn start_discovery(&mut self) -> Receiver<bt::Result<()>> {
-        let (_, receiver) = oneshot::channel();
-        receiver
-    }
-    fn stop_discovery(&self) -> Receiver<bt::Result<()>> {
-        let (_, receiver) = oneshot::channel();
-        receiver
-    }
-}
-
-impl Host for FidlHost {}
-
-
-#[cfg(test)]
-mod Fake {
-    /// A Fake Host for unit testing
-    pub struct Host {}
-
-    impl Host {
-        pub fn new() -> Host { Host {} }
-    }
-}
-
-#[cfg(test)]
-impl Discovery for Fake::Host {
-    fn start_discovery(&mut self) -> Receiver<bt::Result<()>> {
-        let (sender,receiver) = oneshot::channel::<bt::Result<()>>();
-        let _ = sender.send(Ok(()));
-        receiver
-    }
-    fn stop_discovery(&self) -> Receiver<bt::Result<()>> {
-        let (sender,receiver) = oneshot::channel::<bt::Result<()>>();
-        let _ = sender.send(Ok(()));
-        receiver
-    }
-}
-
-#[cfg(test)]
-impl Host for Fake::Host {
-}

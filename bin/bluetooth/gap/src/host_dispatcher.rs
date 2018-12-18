@@ -45,10 +45,6 @@ pub struct HostDispatcher<H: Host> {
 
     //waiting_for_discovery: Vec<Oneshot::Sender<Result<()>>>
 
-    // // Discoverable
-    // discoverable: DiscoverableState;
-    // discovery_clients: Set<DiscoverableRequest>;
-
     // subscribers: Vec<Listener>;
 }
 
