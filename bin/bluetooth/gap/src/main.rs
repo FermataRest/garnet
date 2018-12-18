@@ -13,24 +13,32 @@
 
 use failure::{Error, ResultExt};
 use fuchsia_async as fasync;
+use futures::future::FutureExt;
+use futures::stream::TryStreamExt;
 
 mod actor;
 mod host;
 mod host_dispatcher;
 mod types;
+mod adapters;
 
 use crate::host_dispatcher::*;
 use crate::host::*;
 use crate::actor::System;
+use crate::adapters::watch_hosts;
 
 fn main() -> Result<(), Error> {
-    let mut executor = fasync::Executor::new().context("Error creating executor")?;
+    let executor = fasync::Executor::new().context("Error creating executor")?;
     let mut system = System::new();
     let dispatcher = system.spawn(HostDispatcher::<FidlHost>::new());
+    let d = dispatcher.clone();
+    fasync::spawn(watch_hosts().try_for_each(move |msg| {
+        let res = d.unbounded_send(HostDispatcherMsg::AdapterMsg(msg)).map_err(Error::from);
+        async { res }
+    }).map(|_| ()));
     //let fidl_server = system.spawn(FidlServer::new(dispatcher));
-    //let device_watcher = DeviceWatcher::new(dispatcher);
 
-    system.run(executor);
+    system.run(executor)
 
     /*
     let dispatcher = HostDispatcher::new();
@@ -39,6 +47,4 @@ fn main() -> Result<(), Error> {
 
     Executor::run(dispatcher, fidl_server, device_watcher);
     */
-
-    Ok(())
 }

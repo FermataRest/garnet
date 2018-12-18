@@ -3,6 +3,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+use fidl_fuchsia_bluetooth_host::HostEvent;
 //use failure::Error;
 //use fuchsia_async::{self as fasync, TimeoutExt};
 //use fuchsia_syslog::{fx_log, fx_log_err, fx_log_info, fx_log_warn};
@@ -20,7 +21,9 @@ use futures::channel::mpsc;
 
 use crate::actor::System;
 use crate::actor::Actor;
-use crate::host::*;
+use crate::adapters::AdapterEvent;
+use crate::adapters::AdapterEvent::*;
+//use crate::host::*;
 use crate::host::Host;
 use crate::types::bt;
 use crate::types::*;
@@ -45,7 +48,7 @@ pub struct HostDispatcher<H: Host> {
 
     //waiting_for_discovery: Vec<Oneshot::Sender<Result<()>>>
 
-    // subscribers: Vec<Listener>;
+    //subscribers: Vec<Listener>;
 }
 
 pub struct DiscoveryClient {}
@@ -53,7 +56,6 @@ pub struct HostDispatcherHandle {}
 
 /// A token returned to someone who has requested discovery
 pub struct DiscoverySession<H: Host> {
-    //dispatcher: Arc<HostDispatcher<H>>, //HostDispatcherHandle
     dispatcher: mpsc::UnboundedSender<HostDispatcherMsg<H>>
 }
 
@@ -121,20 +123,25 @@ impl<H: Host> HostDispatcher<H> {
 pub enum HostDispatcherMsg<H: Host> {
     StartDiscovery(mpsc::UnboundedSender<bt::Result<DiscoverySession<H>>>),
     StopDiscovery,
+    AdapterMsg(AdapterEvent),
+    HostMsg(HostEvent),
 }
 
 impl<H: Host + Send + Sync> Actor for HostDispatcher<H> {
     type Message = HostDispatcherMsg<H>;
 
-    fn update(&mut self, msg: Self::Message, system: System) {
+    fn update(&mut self, msg: Self::Message, _system: System) {
         match msg {
             HostDispatcherMsg::StartDiscovery(sender) => {
                 let session = self.start_discovery();
-                sender.unbounded_send(session);
+                let _todo = sender.unbounded_send(session);
             }
             HostDispatcherMsg::StopDiscovery => {
                 self.stop_discovery();
             }
+            HostDispatcherMsg::HostMsg(_) => panic!("NYI"),
+            HostDispatcherMsg::AdapterMsg(AdapterAdded(_)) => panic!("NYI"),
+            HostDispatcherMsg::AdapterMsg(AdapterRemoved(_)) => panic!("NYI")
         }
     }
 }

@@ -125,7 +125,7 @@ impl SystemInner {
             return Err(err_msg("Actor System is already running"));
         }
         self.executor = Some(executor);
-        if let Some(ref ex) = self.executor {
+        if let Some(ref _ex) = self.executor {
             for _a in self.actors.iter() {
                 //ex.spawn(runActor(a, self));
             }

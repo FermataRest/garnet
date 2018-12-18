@@ -10,12 +10,14 @@ use fidl_fuchsia_bluetooth_host::HostProxy;
 //use fuchsia_syslog::{fx_log, fx_log_err, fx_log_info};
 use std::path::PathBuf;
 
-use fidl_fuchsia_bluetooth_host::HostEvent::*;
+//use fidl_fuchsia_bluetooth_host::HostEvent::*;
+//use fidl_fuchsia_bluetooth_host::HostEvent;
 
 use futures::future::FutureExt;
 use futures::channel::oneshot;
 use futures::channel::oneshot::Receiver;
 
+//use crate::host_dispatcher::*;
 use crate::types::bt;
 use crate::types::*;
 
@@ -41,9 +43,9 @@ struct HostListener {}
 // TODO - This should perhaps be processed at the dispatcher level? Only the first requires
 // modifying the Host, and that could be done by the dispatcher?
 // TODO - OR, we could just forward everything that isn't an AdapterStateChanged?
-pub async fn run_host(&mut self, event: HostEvent, dispatcher: HostDispatcher) -> fidl::Result<()> {
-    dispatcher.send(HostEvent(event)
-}
+//pub async fn run_host(event: HostEvent, dispatcher: HostDispatcher) -> fidl::Result<()> {
+    //dispatcher.send(HostMsg(event))
+//}
 
 impl Discovery for FidlHost {
     fn start_discovery(&mut self) -> Receiver<bt::Result<()>> {
