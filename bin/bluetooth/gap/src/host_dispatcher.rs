@@ -3,6 +3,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+use fidl_fuchsia_bluetooth_control::ControlRequest;
 use fidl_fuchsia_bluetooth_host::HostEvent;
 //use failure::Error;
 //use fuchsia_async::{self as fasync, TimeoutExt};
@@ -125,6 +126,7 @@ pub enum HostDispatcherMsg<H: Host> {
     StopDiscovery,
     AdapterMsg(AdapterEvent),
     HostMsg(HostEvent),
+    ControlMsg(ControlRequest),
 }
 
 impl<H: Host + Send + Sync> Actor for HostDispatcher<H> {
@@ -141,7 +143,9 @@ impl<H: Host + Send + Sync> Actor for HostDispatcher<H> {
             }
             HostDispatcherMsg::HostMsg(_) => panic!("NYI"),
             HostDispatcherMsg::AdapterMsg(AdapterAdded(_)) => panic!("NYI"),
-            HostDispatcherMsg::AdapterMsg(AdapterRemoved(_)) => panic!("NYI")
+            HostDispatcherMsg::AdapterMsg(AdapterRemoved(_)) => panic!("NYI"),
+            HostDispatcherMsg::ControlMsg(ControlRequest::RequestDiscovery{ discovery, responder }) => panic!("NYI"),
+            HostDispatcherMsg::ControlMsg(_) => panic!("NYI"),
         }
     }
 }

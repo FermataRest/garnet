@@ -33,12 +33,12 @@ pub trait Host : Discovery {}
 
 /// Type representing a BT Adapter with a loaded Host Device Driver
 pub struct FidlHost {
-    device_path: PathBuf,
+    _device_path: PathBuf,
     proxy: HostProxy,
-    info: AdapterInfo
+    _info: AdapterInfo
 }
 
-struct HostListener {}
+//struct HostListener {}
 
 // TODO - This should perhaps be processed at the dispatcher level? Only the first requires
 // modifying the Host, and that could be done by the dispatcher?
