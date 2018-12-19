@@ -323,8 +323,7 @@ void BrEdrConnectionManager::OnConnectionComplete(
 
   // TODO(nickpollard) - cancel the pending timeout, if this was for the pending request
   // This is invalid as moves the unique_ptr and then we use it below
-  //
-  if (connector_->HasPendingRequestFor(addr))
+  if (connector_->HasPendingRequestFor(addr)) {
     connector_->OnCreateConnectionComplete(hci::Status(params.status), std::move(conn_ptr));
     return;
   }

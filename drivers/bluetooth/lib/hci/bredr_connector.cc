@@ -52,18 +52,7 @@ bool BrEdrConnector::CreateConnection(
                     ->mutable_payload<CreateConnectionCommandParams>();
 
   params->bd_addr = remote_address.value();
-
-  // Mask of allowable packet types. See PacketTypeBits in hci_constants.h for 
-  // values. We enable as many as we can and expect the controller to only use
-  // the one it supports
-  auto allowed_packet_types =
-    static_cast<PacketTypeType>(PacketTypeBits::kEnableDM1) |
-    static_cast<PacketTypeType>(PacketTypeBits::kEnableDH1) |
-    static_cast<PacketTypeType>(PacketTypeBits::kEnableDM3) |
-    static_cast<PacketTypeType>(PacketTypeBits::kEnableDH3) |
-    static_cast<PacketTypeType>(PacketTypeBits::kEnableDM5) |
-    static_cast<PacketTypeType>(PacketTypeBits::kEnableDH5);
-  params->packet_type = static_cast<PacketTypeType>(allowed_packet_types); 
+  params->packet_type = EnableAllPacketTypes; 
 
   // The Page Scan Repetition Mode of the remote device as retrieved by Inquiry.
   // If we do not have one for the device, opt for R2 so we will send for at 
