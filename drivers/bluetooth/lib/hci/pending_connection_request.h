@@ -11,42 +11,46 @@
 namespace btlib {
 namespace hci {
 
-  // Three possible states the request can be in
-  enum RequestState {
-    // The connection request is still pending
-    kPending,
-    // The connection request was intentionally cancelled
-    kCancelled,
-    // The connection request timed out whilst waiting for a response
-    kTimedOut
-  };
+// Three possible states the request can be in
+enum RequestState {
+  // The connection request is still pending
+  kPending,
+  // The connection request was intentionally cancelled
+  kCancelled,
+  // The connection request timed out whilst waiting for a response
+  kTimedOut
+};
 
-  class PendingConnectionRequest {
-    using StatusCallback = fit::function<void(Status status, ConnectionPtr link)>;
+// This class represents a Pending Request by a connector (LE or BREDR) to 
+// initiate an outgoing connection. It tracks the state of that request and
+// is responsible for running a call back when the connection status updates
+class PendingConnectionRequest {
+  using StatusCallback = fit::function<void(Status status, ConnectionPtr link)>;
 
-   public:
-    PendingConnectionRequest() = default;
-    PendingConnectionRequest( const common::DeviceAddress& peer, 
-                              StatusCallback status_callback     ) :
-      state_(RequestState::kPending),
-      peer_address_(peer),
-      on_status_(std::move(status_callback)) {}
+ public:
+  PendingConnectionRequest() = default;
+  PendingConnectionRequest( const common::DeviceAddress& peer, 
+                            StatusCallback status_callback     ) :
+    state_(RequestState::kPending),
+    peer_address_(peer),
+    on_status_(std::move(status_callback)) {}
 
-    // Has the request been aborted by timeout or intentional cancellation
-    bool WasAborted() const { return state_ == kCancelled | state_ == kTimedOut; }
+  // Has the request been aborted by timeout or intentional cancellation
+  bool WasAborted() const { return state_ == kCancelled | state_ == kTimedOut; }
+  bool TimedOut() const { return state_ == kTimedOut; }
 
-    // Update the state of this request
-    void Cancel() { state_ = RequestState::kCancelled; }
-    void Timeout() { state_ = RequestState::kTimedOut; }
-    StatusCallback&& OnStatus() && { return std::move(on_status_); }
+  // Update the state of this request
+  void Cancel() { state_ = RequestState::kCancelled; }
+  void Timeout() { state_ = RequestState::kTimedOut; }
+  StatusCallback&& OnStatus() && { return std::move(on_status_); }
 
-    const common::DeviceAddress& PeerAddress() const { return peer_address_; }
+  const common::DeviceAddress& PeerAddress() const { return peer_address_; }
 
-   private:
-    RequestState state_;
-    common::DeviceAddress peer_address_;
-    StatusCallback on_status_;
-  };
+ private:
+  RequestState state_;
+  common::DeviceAddress peer_address_;
+  StatusCallback on_status_;
+};
 
 }; // namespace btlib
 }; // namespace hci 

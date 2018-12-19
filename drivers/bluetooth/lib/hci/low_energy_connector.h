@@ -17,6 +17,7 @@
 #include "garnet/drivers/bluetooth/lib/hci/connection_parameters.h"
 #include "garnet/drivers/bluetooth/lib/hci/control_packets.h"
 #include "garnet/drivers/bluetooth/lib/hci/hci_constants.h"
+#include "garnet/drivers/bluetooth/lib/hci/pending_connection_request.h"
 #include "lib/fxl/functional/cancelable_callback.h"
 #include "lib/fxl/macros.h"
 #include "lib/fxl/memory/ref_ptr.h"
@@ -93,24 +94,13 @@ class LowEnergyConnector {
   void Cancel();
 
   // Returns true if a connection request is currently pending.
-  bool request_pending() const { return pending_request_.HasValue(); }
+  bool request_pending() const { return pending_request_.has_value(); }
 
   // Returns true if a connection timeout has been posted. Returns false if it
   // was not posted or was canceled. This is intended for unit tests.
   bool timeout_posted() const { return request_timeout_task_.is_pending(); }
 
  private:
-  struct PendingRequest {
-    PendingRequest() = default;
-    PendingRequest(const common::DeviceAddress& peer_address,
-                   StatusCallback status_callback);
-
-    bool canceled;
-    bool timed_out;
-    common::DeviceAddress peer_address;
-    StatusCallback status_callback;
-  };
-
   // Called by Cancel() and by OnCreateConnectionTimeout().
   void CancelInternal(bool timed_out = false);
 
@@ -140,7 +130,7 @@ class LowEnergyConnector {
   IncomingConnectionDelegate delegate_;
 
   // The currently pending request.
-  common::Optional<PendingRequest> pending_request_;
+  fit::optional<PendingConnectionRequest> pending_request_;
 
   // Task that runs when a request to create connection times out. We do not
   // rely on CommandChannel's timer since that request completes when we receive

@@ -5,8 +5,6 @@
 #ifndef GARNET_DRIVERS_BLUETOOTH_LIB_HCI_BREDR_CONNECTOR_H_
 #define GARNET_DRIVERS_BLUETOOTH_LIB_HCI_BREDR_CONNECTOR_H_
 
-#include "garnet/drivers/bluetooth/lib/common/device_address.h"
-
 //#include <memory>
 
 #include <lib/async/cpp/task.h>
@@ -60,22 +58,6 @@ class BrEdrConnector {
   void OnCreateConnectionComplete(Status status, ConnectionPtr link);
 
  private:
-  // TODO(nickpollard) extract into a separate file
-  /*
-  struct PendingRequest {
-    PendingRequest() = default;
-    PendingRequest(const common::DeviceAddress& peer_address,
-                   StatusCallback status_callback) :
-      peer_address(peer_address),
-      status_callback(std::move(status_callback)) {}
-
-    bool canceled;
-    bool timed_out;
-    common::DeviceAddress peer_address;
-    StatusCallback status_callback;
-  };
-  */
-
   // Called when a BrEdr Create Connection request has timed out.
   void OnCreateConnectionTimeout();
 

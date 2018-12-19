@@ -20,12 +20,12 @@ namespace hci {
 using common::DeviceAddress;
 using common::HostError;
 
-LowEnergyConnector::PendingRequest::PendingRequest(
-    const DeviceAddress& peer_address, StatusCallback status_callback)
-    : canceled(false),
-      timed_out(false),
-      peer_address(peer_address),
-      status_callback(std::move(status_callback)) {}
+//LowEnergyConnector::PendingRequest::PendingRequest(
+    //const DeviceAddress& peer_address, StatusCallback status_callback)
+    //: canceled(false),
+      //timed_out(false),
+      //peer_address(peer_address),
+      //status_callback(std::move(status_callback)) {}
 
 LowEnergyConnector::LowEnergyConnector(fxl::RefPtr<Transport> hci,
                                        const DeviceAddress& local_address,
@@ -72,7 +72,7 @@ bool LowEnergyConnector::CreateConnection(
     return false;
 
   ZX_DEBUG_ASSERT(!request_timeout_task_.is_pending());
-  pending_request_ = PendingRequest(peer_address, std::move(status_callback));
+  pending_request_ = PendingConnectionRequest(peer_address, std::move(status_callback));
 
   auto request = CommandPacket::New(kLECreateConnection,
                                     sizeof(LECreateConnectionCommandParams));
@@ -135,7 +135,7 @@ void LowEnergyConnector::Cancel() {
 void LowEnergyConnector::CancelInternal(bool timed_out) {
   ZX_DEBUG_ASSERT(request_pending());
 
-  if (pending_request_->canceled) {
+  if (pending_request_->WasAborted()) {
     bt_log(WARN, "hci-le", "connection attempt already canceled!");
     return;
   }
@@ -145,8 +145,7 @@ void LowEnergyConnector::CancelInternal(bool timed_out) {
   // mean that we have processed the corresponding LE Connection Complete
   // event). Below we mark the request as canceled and tell the controller to
   // cancel its pending connection attempt.
-  pending_request_->canceled = true;
-  pending_request_->timed_out = timed_out;
+  pending_request_->Timeout();
 
   request_timeout_task_.Cancel();
 
@@ -170,7 +169,7 @@ void LowEnergyConnector::OnConnectionCompleteEvent(const EventPacket& event) {
   const DeviceAddress peer_address(
       AddressTypeFromHCI(params->peer_address_type), params->peer_address);
   bool matches_pending_request =
-      pending_request_ && (pending_request_->peer_address == peer_address);
+      pending_request_ && (pending_request_->PeerAddress() == peer_address);
 
   Status status(params->status);
   if (!status) {
@@ -178,7 +177,7 @@ void LowEnergyConnector::OnConnectionCompleteEvent(const EventPacket& event) {
       // The "Unknown Connect Identifier" error code is returned if this event
       // was sent due to a successful cancelation via the
       // HCI_LE_Create_Connection_Cancel command (sent by Cancel()).
-      if (pending_request_->timed_out) {
+      if (pending_request_->TimedOut()) {
         status = Status(HostError::kTimedOut);
       } else if (params->status == StatusCode::kUnknownConnectionId) {
         status = Status(HostError::kCanceled);
@@ -209,9 +208,9 @@ void LowEnergyConnector::OnConnectionCompleteEvent(const EventPacket& event) {
 
   if (matches_pending_request) {
     Status status;
-    if (pending_request_->timed_out) {
+    if (pending_request_->TimedOut()) {
       status = Status(HostError::kTimedOut);
-    } else if (pending_request_->canceled) {
+    } else if (pending_request_->WasAborted()) {
       status = Status(HostError::kCanceled);
     }
 
@@ -239,8 +238,8 @@ void LowEnergyConnector::OnCreateConnectionComplete(Status status,
 
   request_timeout_task_.Cancel();
 
-  auto status_cb = std::move(pending_request_->status_callback);
-  pending_request_.Reset();
+  auto status_cb = std::move(pending_request_).value().OnStatus();
+  pending_request_.reset();
 
   status_cb(status, std::move(link));
 }

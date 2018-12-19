@@ -117,10 +117,10 @@ void BrEdrConnector::OnCreateConnectionComplete(Status status,
 
   request_timeout_task_.Cancel();
 
-  auto on_status = std::move(pending_request_).value().OnStatus();
+  auto status_cb = std::move(pending_request_).value().OnStatus();
   pending_request_.reset();
 
-  on_status(status, std::move(link));
+  status_cb(status, std::move(link));
 }
 
 void BrEdrConnector::OnCreateConnectionTimeout() {
