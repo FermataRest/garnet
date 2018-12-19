@@ -5,14 +5,18 @@ pub struct HostId{
 }
 
 impl From<String> for HostId {
-    fn from(uuid: String) -> HostId { HostId{ uuid } }
+    fn from(uuid: String) -> HostId {
+        HostId{ uuid } 
+    }
 }
 
 /// A RemoteDevice Identifier
 pub struct DeviceId( String );
 
 impl From<String> for DeviceId {
-    fn from(s: String) -> DeviceId { DeviceId( s ) }
+    fn from(s: String) -> DeviceId {
+        DeviceId( s ) 
+    }
 }
 
 pub mod bt {

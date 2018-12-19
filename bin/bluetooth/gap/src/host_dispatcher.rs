@@ -20,8 +20,7 @@ use std::collections::HashMap;
 //use std::sync::{Arc, Weak};
 use futures::channel::mpsc;
 
-use crate::actor::System;
-use crate::actor::Actor;
+use crate::actor::{Actor, ActorHandle, System};
 use crate::adapters::AdapterEvent;
 use crate::adapters::AdapterEvent::*;
 //use crate::host::*;
@@ -51,6 +50,10 @@ pub struct HostDispatcher<H: Host> {
 
     //subscribers: Vec<Listener>;
 }
+
+//pub struct HostDispatcherHandle {
+    //channel: mpsc::unbounded::Sender<HostDispatcherMsg>
+//}
 
 pub struct DiscoveryClient {}
 pub struct HostDispatcherHandle {}
@@ -122,7 +125,7 @@ impl<H: Host> HostDispatcher<H> {
 }
 
 pub enum HostDispatcherMsg<H: Host> {
-    StartDiscovery(mpsc::UnboundedSender<bt::Result<DiscoverySession<H>>>),
+    StartDiscovery(ActorHandle<bt::Result<DiscoverySession<H>>>),
     StopDiscovery,
     AdapterMsg(AdapterEvent),
     HostMsg(HostEvent),
@@ -134,9 +137,9 @@ impl<H: Host + Send + Sync> Actor for HostDispatcher<H> {
 
     fn update(&mut self, msg: Self::Message, _system: System) {
         match msg {
-            HostDispatcherMsg::StartDiscovery(sender) => {
+            HostDispatcherMsg::StartDiscovery(mut sender) => {
                 let session = self.start_discovery();
-                let _todo = sender.unbounded_send(session);
+                let _todo = sender.send(session);
             }
             HostDispatcherMsg::StopDiscovery => {
                 self.stop_discovery();
@@ -144,7 +147,7 @@ impl<H: Host + Send + Sync> Actor for HostDispatcher<H> {
             HostDispatcherMsg::HostMsg(_) => panic!("NYI"),
             HostDispatcherMsg::AdapterMsg(AdapterAdded(_)) => panic!("NYI"),
             HostDispatcherMsg::AdapterMsg(AdapterRemoved(_)) => panic!("NYI"),
-            HostDispatcherMsg::ControlMsg(ControlRequest::RequestDiscovery{ discovery, responder }) => panic!("NYI"),
+            HostDispatcherMsg::ControlMsg(ControlRequest::RequestDiscovery{ .. }) => panic!("NYI"),
             HostDispatcherMsg::ControlMsg(_) => panic!("NYI"),
         }
     }

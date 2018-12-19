@@ -82,11 +82,11 @@ pub struct System {
 }
 
 impl System {
-    pub fn spawn<A: Actor + 'static>(&mut self, a: A) -> mpsc::UnboundedSender<A::Message> {
+    pub fn spawn<A: Actor + 'static>(&mut self, a: A) -> ActorHandle<A::Message> {
         let (sender, receiver) = mpsc::unbounded::<A::Message>();
         let b: Box<dyn ActorProc> = Box::new(ActorCell{ actor: a, inbox: receiver, system: self.clone() });
         self.inner.write().spawn(b);
-        sender
+        ActorHandle{ channel: sender }
     }
 
     pub fn run(self, executor: fasync::Executor) -> Result<(),Error> {
@@ -96,7 +96,6 @@ impl System {
     pub fn new() -> System {
         System { inner: Arc::new(RwLock::new(SystemInner::new())) }
     }
-
 }
 
 struct SystemInner {
@@ -165,3 +164,21 @@ impl Executor {
     fn run_until_stalled(&self) {}
 }
 */
+
+/// A mailbox that can receive messages of type `Msg`
+pub struct ActorHandle<Msg> {
+    channel: mpsc::UnboundedSender<Msg>
+}
+
+impl<Msg: Send + Sync> ActorHandle<Msg> {
+    pub fn send(&mut self, message: Msg) {
+        self.channel.unbounded_send(message);
+    }
+}
+
+impl<Msg> Clone for ActorHandle<Msg> {
+    fn clone(&self) -> ActorHandle<Msg> {
+        ActorHandle{ channel: self.channel.clone() }
+    }
+}
+
