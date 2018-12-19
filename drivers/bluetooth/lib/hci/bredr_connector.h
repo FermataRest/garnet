@@ -15,6 +15,7 @@
 
 #include "garnet/drivers/bluetooth/lib/common/device_address.h"
 #include "garnet/drivers/bluetooth/lib/common/optional.h"
+#include "garnet/drivers/bluetooth/lib/hci/pending_connection_request.h"
 #include "garnet/drivers/bluetooth/lib/hci/status.h"
 #include "garnet/drivers/bluetooth/lib/hci/transport.h"
 //#include "garnet/drivers/bluetooth/lib/hci/command_channel.h"
@@ -60,6 +61,7 @@ class BrEdrConnector {
 
  private:
   // TODO(nickpollard) extract into a separate file
+  /*
   struct PendingRequest {
     PendingRequest() = default;
     PendingRequest(const common::DeviceAddress& peer_address,
@@ -72,6 +74,7 @@ class BrEdrConnector {
     common::DeviceAddress peer_address;
     StatusCallback status_callback;
   };
+  */
 
   // Called when a BrEdr Create Connection request has timed out.
   void OnCreateConnectionTimeout();
@@ -85,7 +88,7 @@ class BrEdrConnector {
   async_dispatcher_t* dispatcher_;
 
   // The currently pending request.
-  fit::optional<PendingRequest> pending_request_;
+  fit::optional<PendingConnectionRequest> pending_request_;
 
   // Task that runs when a request to create connection times out. We do not
   // rely on CommandChannel's timer since that request completes when we receive

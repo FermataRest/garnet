@@ -44,7 +44,7 @@ bool BrEdrConnector::CreateConnection(
     return false;
   ZX_DEBUG_ASSERT(!request_timeout_task_.is_pending());
 
-  pending_request_ = PendingRequest(remote_address, std::move(status_callback));
+  pending_request_ = PendingConnectionRequest(remote_address, std::move(status_callback));
 
   auto request = CommandPacket::New(kCreateConnection,
                                     sizeof(CreateConnectionCommandParams));
@@ -117,10 +117,10 @@ void BrEdrConnector::OnCreateConnectionComplete(Status status,
 
   request_timeout_task_.Cancel();
 
-  auto status_cb = std::move(pending_request_->status_callback);
+  auto on_status = std::move(pending_request_).value().OnStatus();
   pending_request_.reset();
 
-  status_cb(status, std::move(link));
+  on_status(status, std::move(link));
 }
 
 void BrEdrConnector::OnCreateConnectionTimeout() {
@@ -133,7 +133,7 @@ void BrEdrConnector::OnCreateConnectionTimeout() {
 void BrEdrConnector::CancelInternal(bool timed_out) {
   ZX_DEBUG_ASSERT(request_pending());
 
-  if (pending_request_->canceled) {
+  if (pending_request_->WasAborted()) {
     bt_log(WARN, "hci-bredr", "connection attempt already canceled!");
     return;
   }
@@ -143,8 +143,10 @@ void BrEdrConnector::CancelInternal(bool timed_out) {
   // mean that we have processed the corresponding BrEdr Connection Complete
   // event). Below we mark the request as canceled and tell the controller to
   // cancel its pending connection attempt.
-  pending_request_->canceled = true;
-  pending_request_->timed_out = timed_out;
+  if (timed_out)
+    pending_request_->Timeout();
+  else
+    pending_request_->Cancel();
 
   request_timeout_task_.Cancel();
 
@@ -156,13 +158,13 @@ void BrEdrConnector::CancelInternal(bool timed_out) {
                                     sizeof(CreateConnectionCancelCommandParams));
   auto params = cancel->mutable_view()
                     ->mutable_payload<CreateConnectionCancelCommandParams>();
-  params->bd_addr = pending_request_->peer_address.value();
+  params->bd_addr = pending_request_->PeerAddress().value();
   hci_->command_channel()->SendCommand(std::move(cancel), dispatcher_,
                                        complete_cb);
 }
 
 bool BrEdrConnector::HasPendingRequestFor(common::DeviceAddress addr) {
-  return pending_request_ && (pending_request_->peer_address == addr);
+  return pending_request_ && (pending_request_->PeerAddress() == addr);
 }
 
 }  // namespace hci
