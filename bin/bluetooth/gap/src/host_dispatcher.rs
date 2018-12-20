@@ -3,11 +3,13 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+use failure::Error;
 use fidl_fuchsia_bluetooth_control::ControlRequest;
 use fidl_fuchsia_bluetooth_host::HostEvent;
 //use failure::Error;
 //use fuchsia_async::{self as fasync, TimeoutExt};
 //use fuchsia_syslog::{fx_log, fx_log_err, fx_log_info, fx_log_warn};
+use fuchsia_syslog::fx_log_info;
 //use fuchsia_vfs_watcher as vfs_watcher;
 //use fuchsia_vfs_watcher::{WatchEvent, WatchMessage};
 //use fuchsia_zircon as zx;
@@ -18,13 +20,13 @@ use fidl_fuchsia_bluetooth_host::HostEvent;
 use std::collections::HashMap;
 //use std::marker::Unpin;
 //use std::sync::{Arc, Weak};
-use futures::channel::mpsc;
+//use futures::channel::mpsc;
 
-use crate::actor::{Actor, ActorHandle, System};
+use crate::actor::{Actor, ActorHandle, ActorContext};
 use crate::adapters::AdapterEvent;
 use crate::adapters::AdapterEvent::*;
 //use crate::host::*;
-use crate::host::Host;
+use crate::host::{Host, FidlHost};
 use crate::types::bt;
 use crate::types::*;
 use crate::types::DiscoveryState::*;
@@ -56,16 +58,16 @@ pub struct HostDispatcher<H: Host> {
 //}
 
 pub struct DiscoveryClient {}
-pub struct HostDispatcherHandle {}
+//pub struct HostDispatcherHandle {}
 
 /// A token returned to someone who has requested discovery
 pub struct DiscoverySession<H: Host> {
-    dispatcher: mpsc::UnboundedSender<HostDispatcherMsg<H>>
+    dispatcher: ActorHandle<HostDispatcherMsg<H>>
 }
 
 impl<H: Host> Drop for DiscoverySession<H> {
     fn drop(&mut self) {
-        self.dispatcher.unbounded_send(HostDispatcherMsg::StopDiscovery);
+        self.dispatcher.send(HostDispatcherMsg::StopDiscovery);
     }
 }
 
@@ -79,9 +81,17 @@ impl<H: Host> HostDispatcher<H> {
         }
     }
 
-    fn handle(&self) -> mpsc::UnboundedSender<HostDispatcherMsg<H>> {
+    fn handle(&self) -> ActorHandle<HostDispatcherMsg<H>> {
         unreachable!()
     }
+
+    //fn add_host(&mut self, id: HostId, host: AdapterInfo) {
+        //panic!("NYI");
+    //}
+
+    //fn rm_host(&mut self, id: HostId, host: H) {
+        //panic!("NYI");
+    //}
 
     // TODO - what should this type signature be
     //   pub fn start_discovery(&mut self) -> bt::Result<DiscoverySession> {
@@ -124,6 +134,33 @@ impl<H: Host> HostDispatcher<H> {
     }
 }
 
+impl HostDispatcher<FidlHost> {
+    /// Adds an adapter to the host dispatcher. Called by the watch_hosts device watcher
+    pub async fn add_adapter(hd: HostDispatcher<FidlHost>, host: FidlHost) -> Result<(), Error> {
+        fx_log_info!("Adding Host Device: {:?}", host.path());
+        //let info = host.get_info();
+        // TODO
+        //await!(try_restore_bonds(host.clone(), self.clone(), &info.address.clone()))?;
+
+        //hd.adapters.push(info.identifier, host);
+
+        // Start listening to Host interface events.
+        //fasync::spawn(host::run(self.clone(), host.clone()).map(|_| ()));
+
+        Ok(())
+    }
+
+    //fn activate_host(host) {
+    //    // Initialize bt-gap as this host's pairing delegate.
+    //    start_pairing_delegate(self.clone(), host.clone())?;
+    //    // TODO(NET-1445): Only the active host should be made connectable and scanning in the background.
+    //    await!(host.read().set_connectable(true)).map_err(|_| err_msg("failed to set connectable"))?;
+    //    host.read().enable_background_scan(true).map_err(|_| err_msg("failed to enable background scan"))?;
+    //}
+}
+
+
+
 pub enum HostDispatcherMsg<H: Host> {
     StartDiscovery(ActorHandle<bt::Result<DiscoverySession<H>>>),
     StopDiscovery,
@@ -135,7 +172,7 @@ pub enum HostDispatcherMsg<H: Host> {
 impl<H: Host + Send + Sync> Actor for HostDispatcher<H> {
     type Message = HostDispatcherMsg<H>;
 
-    fn update(&mut self, msg: Self::Message, _system: System) {
+    fn update(&mut self, msg: Self::Message, _cx: ActorContext<HostDispatcher<H>>) {
         match msg {
             HostDispatcherMsg::StartDiscovery(mut sender) => {
                 let session = self.start_discovery();

@@ -2,13 +2,16 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+use failure::{Error, err_msg};
 use fuchsia_async as fasync;
+use fuchsia_bluetooth::host::open_host_channel;
+use fuchsia_bluetooth::util::clone_host_info;
 use fidl_fuchsia_bluetooth_control::AdapterInfo;
 use fidl_fuchsia_bluetooth_host::HostProxy;
 //use fidl_fuchsia_bluetooth_control::PairingDelegateMarker;
 //use fidl_fuchsia_bluetooth_control::{InputCapabilityType, OutputCapabilityType};
 //use fuchsia_syslog::{fx_log, fx_log_err, fx_log_info};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 //use fidl_fuchsia_bluetooth_host::HostEvent::*;
 //use fidl_fuchsia_bluetooth_host::HostEvent;
@@ -16,6 +19,7 @@ use std::path::PathBuf;
 use futures::future::FutureExt;
 use futures::channel::oneshot;
 use futures::channel::oneshot::Receiver;
+use std::fs::File;
 
 //use crate::host_dispatcher::*;
 use crate::types::bt;
@@ -33,9 +37,29 @@ pub trait Host : Discovery {}
 
 /// Type representing a BT Adapter with a loaded Host Device Driver
 pub struct FidlHost {
-    _device_path: PathBuf,
+    device_path: PathBuf,
     proxy: HostProxy,
-    _info: AdapterInfo
+    info: AdapterInfo
+}
+
+impl FidlHost {
+    pub fn get_info(&self) -> AdapterInfo { clone_host_info(&self.info) }
+    pub fn path(&self) -> &Path { &self.device_path }
+}
+
+/// Initialize a HostDevice
+pub async fn open_host_fidl(device_path: PathBuf) -> Result<FidlHost, Error> {
+    // Connect to the host device.
+    let host = File::open(device_path.clone())
+                .map_err(|_| err_msg("failed to open bt-host device"))?;
+    let handle = open_host_channel(&host)?;
+    let handle = fasync::Channel::from_channel(handle.into())?;
+    let proxy = HostProxy::new(handle);
+
+    // Obtain basic information and create and entry in the disptacher's map.
+    let info = await!(proxy.get_info())
+        .map_err(|_| err_msg("failed to obtain bt-host information"))?;
+    Ok(FidlHost{ device_path, proxy, info })
 }
 
 //struct HostListener {}

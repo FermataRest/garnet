@@ -55,7 +55,7 @@ fn run_control_service<H: Host + 'static>(hd: ActorHandle<HostDispatcherMsg<H>>,
     fasync::spawn({
         let hd_ = hd.clone();
         async {
-        let r = await!(control_service(hd_, chan));
-        r.unwrap_or_else(|e| eprintln!("Failed to spawn {:?}", e))
+            let r = await!(control_service(hd_, chan));
+            r.unwrap_or_else(|e| eprintln!("Failed to spawn {:?}", e))
     }})
 }

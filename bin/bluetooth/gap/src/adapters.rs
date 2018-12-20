@@ -1,11 +1,13 @@
-use fuchsia_syslog::fx_log_warn;
+use fuchsia_syslog::{fx_log_warn, fx_log_info};
 use fuchsia_vfs_watcher as vfs_watcher;
 use fuchsia_vfs_watcher::{WatchEvent, WatchMessage};
 use std::fs::File;
-use failure::Error;
+use failure::{Error, err_msg};
 use std::io;
 use std::path::{Path, PathBuf};
 use futures::{Stream, TryStreamExt};
+
+use crate::host::{FidlHost, open_host_fidl};
 
 // This module defines a watcher that subscribes to the device filesystem and
 // produces a stream of messages when bt-host devices are added or removed from
@@ -43,4 +45,3 @@ pub async fn as_adapter_msg(msg: WatchMessage) -> Result<Option<AdapterEvent>, i
         },
     })
 }
-

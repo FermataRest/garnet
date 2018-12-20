@@ -7,7 +7,6 @@ use futures::task::Poll;
 use futures::task::LocalWaker;
 use core::pin::Pin;
 use std::sync::Arc;
-//use std::sync::RwLock;
 use parking_lot::RwLock;
 use fuchsia_async as fasync;
 
@@ -20,17 +19,28 @@ pub trait Actor {
    Could do it via message traits ala Actix What about types responders?
    What do I send as the message target? Perhaps just route via oneshot channels?
    */
-    fn update(&mut self, msg: Self::Message, system: System);
+    fn update(&mut self, msg: Self::Message, context: ActorContext<Self>);
     // TODO - handle errors by returning a result?
     // Then can terminate actors if they return an error?
     // Or terminate the whole system?
     // fn update(&mut self, msg: Message, system: System) -> Result<(),Error>;
 }
 
+pub struct ActorContext<A: Actor + ?Sized> {
+    system: System,
+    handle: ActorHandle<A::Message>,
+}
+
+impl<A: Actor + ?Sized> Clone for ActorContext<A> {
+    fn clone(&self) -> Self {
+        ActorContext{ system: self.system.clone(), handle: self.handle.clone() }
+    }
+}
+
 struct ActorCell<A: Actor> {
     actor: A,
     inbox: mpsc::UnboundedReceiver<A::Message>,
-    system: System
+    cx: ActorContext<A>
 }
 
 trait ActorProc {
@@ -52,7 +62,7 @@ impl<A: Actor> ActorProc for ActorCell<A> {
     fn run_next(&mut self, lw: &LocalWaker) -> Poll<Option<()>> {
         let inbox = Pin::new(&mut self.inbox);
         match inbox.poll_next(lw) {
-            Poll::Ready(Some(msg)) => Poll::Ready(Some(self.actor.update(msg, self.system.clone()))),
+            Poll::Ready(Some(msg)) => Poll::Ready(Some(self.actor.update(msg, self.cx.clone()))),
             Poll::Ready(None) => Poll::Ready(None),
             Poll::Pending => Poll::Pending
         }
@@ -82,10 +92,11 @@ pub struct System {
 }
 
 impl System {
-    pub fn spawn<A: Actor + 'static>(&mut self, a: A) -> ActorHandle<A::Message> {
-        let (sender, receiver) = mpsc::unbounded::<A::Message>();
-        let b: Box<dyn ActorProc> = Box::new(ActorCell{ actor: a, inbox: receiver, system: self.clone() });
-        self.inner.write().spawn(b);
+    pub fn spawn<A: Actor + 'static>(&mut self, actor: A) -> ActorHandle<A::Message> {
+        let (sender, inbox) = mpsc::unbounded::<A::Message>();
+        let cx = ActorContext{ system: self.clone(), handle: ActorHandle{ channel: sender.clone() }};
+        let dyn_actor: Box<dyn ActorProc> = Box::new(ActorCell{ actor, inbox, cx });
+        self.inner.write().spawn(dyn_actor);
         ActorHandle{ channel: sender }
     }
 
@@ -151,7 +162,7 @@ struct Hello {}
 impl Actor for Hello {
     type Message = String;
 
-    fn update(&mut self, msg: Self::Message, _system: System) {
+    fn update(&mut self, msg: Self::Message, _cx: ActorContext<Hello>) {
         println!("Hello, {}", msg);
     }
 }
