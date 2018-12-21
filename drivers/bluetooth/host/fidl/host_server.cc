@@ -67,7 +67,7 @@ HostServer::HostServer(zx::channel channel,
       });
   adapter->set_auto_connect_callback([self](auto conn_ref) {
     if (self) {
-      self->OnConnect(std::move(conn_ref), true);
+      self->OnConnectLe(std::move(conn_ref), true);
     }
   });
 }
@@ -298,7 +298,7 @@ void HostServer::OnRemoteDeviceBonded(
       fidl_helpers::NewBondingData(*adapter(), remote_device));
 }
 
-void HostServer::OnConnect(btlib::gap::LowEnergyConnectionRefPtr conn_ref,
+void HostServer::OnConnectLe(btlib::gap::LowEnergyConnectionRefPtr conn_ref,
                            bool auto_connect) {
   ZX_DEBUG_ASSERT(conn_ref);
 
@@ -317,6 +317,27 @@ void HostServer::OnConnect(btlib::gap::LowEnergyConnectionRefPtr conn_ref,
       self->le_connections_.erase(id);
   });
   le_connections_[id] = std::move(conn_ref);
+}
+
+void HostServer::OnConnectBrEdr(btlib::gap::BrEdrConnectionRefPtr conn_ref, bool auto_connect) {
+  ZX_DEBUG_ASSERT(conn_ref);
+
+  // TODO(nickpollard)
+  const auto& id = conn_ref->device_identifier();
+  auto iter = bredr_connections_.find(id);
+  if (iter != bredr_connections_.end()) {
+    bt_log(WARN, "bt-host", "%s device already connected; reference dropped",
+           (auto_connect ? "auto-connected" : "manually-connected"));
+    return;
+  }
+
+  bt_log(TRACE, "bt-host", "BrEdr device %s: %s ",
+         (auto_connect ? "auto-connected" : "manually_connected"), id.c_str());
+  conn_ref->set_closed_callback([self = weak_ptr_factory_.GetWeakPtr(), id] {
+    if (self)
+      self->bredr_connections_.erase(id);
+  });
+  bredr_connections_[id] = std::move(conn_ref);
 }
 
 void HostServer::SetDiscoverable(bool discoverable,
@@ -429,15 +450,10 @@ void HostServer::Connect(::fidl::StringPtr device_id,
   }
 
   if (!device->le()) {
-    /*
-    // TODO(NET-411): implement BR/EDR connect
-    // TODO(NET-411): If a dual-mode device, we attempt to connect both
+    // TODO(NET-411): Dual-mode currently not supported; if the device supports
+    // LowEnergy we assume LE.
+    // TODO(NET-411): If a dual-mode device, we should attempt to connect both
     // protocols, and if either fails, close the other and return failure
-    callback(
-        NewFidlError(ErrorCode::NOT_SUPPORTED,
-                     "Device does not support LowEnergy connections, and "
-                     "outgoing Classic connections are not yet supported"));
-                     */
     auto self = weak_ptr_factory_.GetWeakPtr();
     auto on_complete = [self, callback = std::move(callback),
                         peer_id = device_id.get()](auto status, auto conn_ref) {
@@ -446,15 +462,14 @@ void HostServer::Connect(::fidl::StringPtr device_id,
         bt_log(TRACE, "bt-host", "failed to connect to connect to device (id %s)",
               peer_id.c_str());
         callback(fidl_helpers::StatusToFidl(status, "failed to connect"));
+        return;
       } else {
         ZX_DEBUG_ASSERT(conn_ref);
-        // TODO(nickpollard)
-        //ZX_DEBUG_ASSERT(peer_id == conn_ref->device_identifier());
+        ZX_DEBUG_ASSERT(peer_id == conn_ref->device_identifier());
         callback(Status());
       }
       if (self) {
-        // TODO(nickpollard)
-        //self->OnConnect(std::move(conn_ref), false);
+        self->OnConnectBrEdr(std::move(conn_ref), false);
       }
     };
 
@@ -474,13 +489,14 @@ void HostServer::Connect(::fidl::StringPtr device_id,
       bt_log(TRACE, "bt-host", "failed to connect to connect to device (id %s)",
              peer_id.c_str());
       callback(fidl_helpers::StatusToFidl(status, "failed to connect"));
+      return;
     } else {
       ZX_DEBUG_ASSERT(conn_ref);
       ZX_DEBUG_ASSERT(peer_id == conn_ref->device_identifier());
       callback(Status());
     }
     if (self) {
-      self->OnConnect(std::move(conn_ref), false);
+      self->OnConnectLe(std::move(conn_ref), false);
     }
   };
   adapter()->le_connection_manager()->Connect(device_id.get(),

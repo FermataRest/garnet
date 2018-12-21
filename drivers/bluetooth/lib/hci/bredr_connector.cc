@@ -46,10 +46,8 @@ bool BrEdrConnector::CreateConnection(
 
   pending_request_ = PendingConnectionRequest(remote_address, std::move(status_callback));
 
-  auto request = CommandPacket::New(kCreateConnection,
-                                    sizeof(CreateConnectionCommandParams));
-  auto params = request->mutable_view()
-                    ->mutable_payload<CreateConnectionCommandParams>();
+  auto request = CommandPacket::New(kCreateConnection, sizeof(CreateConnectionCommandParams));
+  auto params = request->mutable_view() ->mutable_payload<CreateConnectionCommandParams>();
 
   params->bd_addr = remote_address.value();
   params->packet_type = EnableAllPacketTypes; 
@@ -62,22 +60,15 @@ bool BrEdrConnector::CreateConnection(
   else
     params->page_scan_repetition_mode = PageScanRepetitionMode::kR2; // Every 2.56 seconds
 
-  // Reserved, must be set to 0.
-  params->reserved = 0;
+  params->reserved = 0; // Reserved, must be set to 0.
 
   // Clock Offset.  The lower 15 bits are set to the clock offset as retrieved
   // by an Inquiry. The highest bit is set to 1 if the rest of this parameter
-  // is valid.
-  // What if we don't have one? Use default
+  // is valid. If we don't have one, use the default.
   if (clock_offset) {
     params->clock_offset = *clock_offset;
   }
 
-  // Allow Role Switch.
-  // Allowed values:
-  //  0x00 - No role switch allowed, this device will be the master
-  //  0x01 - Role switch allowed, this device may become slave during at
-  //  connection setup
   params->allow_role_switch = static_cast<uint8_t>(RoleSwitchBits::kDisallowRoleSwitch); // Do not allow role switch
 
   // HCI Command Status Event will be sent as our completion callback.
@@ -85,8 +76,7 @@ bool BrEdrConnector::CreateConnection(
   auto complete_cb = [self, timeout_ms](auto id, const EventPacket& event) {
     ZX_DEBUG_ASSERT(event.event_code() == kCommandStatusEventCode);
 
-    if (!self)
-      return;
+    if (!self) return;
 
     Status status = event.ToStatus();
     if (!status) {
@@ -98,35 +88,28 @@ bool BrEdrConnector::CreateConnection(
     // timeout period. NOTE: The request will complete when the controller
     // asynchronously notifies us of with a BrEdr Connection Complete event.
     self->request_timeout_task_.Cancel();
-    self->request_timeout_task_.PostDelayed(async_get_default_dispatcher(),
-                                            zx::msec(timeout_ms));
+    self->request_timeout_task_.PostDelayed(async_get_default_dispatcher(), zx::msec(timeout_ms));
   };
 
-  hci_->command_channel()->SendCommand(std::move(request), dispatcher_,
-                                       complete_cb, kCommandStatusEventCode);
+  hci_->command_channel()->SendCommand(std::move(request), dispatcher_, complete_cb, kCommandStatusEventCode);
 
   return true;
 }
 
-void BrEdrConnector::OnCreateConnectionComplete(Status status,
-                                                    ConnectionPtr link) {
+void BrEdrConnector::OnCreateConnectionComplete(Status status, ConnectionPtr link) {
   ZX_DEBUG_ASSERT(pending_request_);
-
-  bt_log(TRACE, "hci-bredr", "connection complete - status: %s",
-         status.ToString().c_str());
+  bt_log(TRACE, "hci-bredr", "connection complete - status: %s", status.ToString().c_str());
 
   request_timeout_task_.Cancel();
 
   auto status_cb = std::move(pending_request_).value().OnStatus();
   pending_request_.reset();
-
   status_cb(status, std::move(link));
 }
 
 void BrEdrConnector::OnCreateConnectionTimeout() {
   ZX_DEBUG_ASSERT(pending_request_);
   bt_log(INFO, "hci-bredr", "create connection timed out: canceling request");
-
   CancelInternal(true);
 }
 
@@ -143,10 +126,8 @@ void BrEdrConnector::CancelInternal(bool timed_out) {
   // mean that we have processed the corresponding BrEdr Connection Complete
   // event). Below we mark the request as canceled and tell the controller to
   // cancel its pending connection attempt.
-  if (timed_out)
-    pending_request_->Timeout();
-  else
-    pending_request_->Cancel();
+  if (timed_out) pending_request_->Timeout();
+  else pending_request_->Cancel();
 
   request_timeout_task_.Cancel();
 
@@ -154,13 +135,10 @@ void BrEdrConnector::CancelInternal(bool timed_out) {
     hci_is_error(event, WARN, "hci-bredr", "failed to cancel connection request");
   };
   // What packets do we send for BrEdr Connection?
-  auto cancel = CommandPacket::New(kCreateConnectionCancel,
-                                    sizeof(CreateConnectionCancelCommandParams));
-  auto params = cancel->mutable_view()
-                    ->mutable_payload<CreateConnectionCancelCommandParams>();
+  auto cancel = CommandPacket::New(kCreateConnectionCancel, sizeof(CreateConnectionCancelCommandParams));
+  auto params = cancel->mutable_view()->mutable_payload<CreateConnectionCancelCommandParams>();
   params->bd_addr = pending_request_->PeerAddress().value();
-  hci_->command_channel()->SendCommand(std::move(cancel), dispatcher_,
-                                       complete_cb);
+  hci_->command_channel()->SendCommand(std::move(cancel), dispatcher_, complete_cb);
 }
 
 bool BrEdrConnector::HasPendingRequestFor(common::DeviceAddress addr) {

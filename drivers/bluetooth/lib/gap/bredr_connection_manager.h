@@ -26,18 +26,53 @@ namespace gap {
 
 class PairingDelegate;
 class RemoteDeviceCache;
+class BrEdrConnection;
 
 class BrEdrConnectionRef final {
  public:
-  BrEdrConnectionRef() = default;
+  BrEdrConnectionRef(const std::string& device_id) : device_id_(device_id), active_(true) {}
 
-  bool active() const { return false; }
+  bool active() const { return active_; }
+
+  void set_closed_callback(fit::closure callback) {
+    closed_cb_ = std::move(callback);
+  }
+
+  const std::string& device_identifier() const { return device_id_; }
 
   // Destroying this object releases its reference to the underlying connection.
   ~BrEdrConnectionRef() = default;
+ private:
+  std::string device_id_;
+  bool active_;
+  fit::closure closed_cb_;
+  //TODO(nickpollard) implement this
+  //fbl::RefPtr<BrEdrConnection> conn;
 };
 
 using BrEdrConnectionRefPtr = std::unique_ptr<BrEdrConnectionRef>;
+
+  class BrEdrConnection {
+    public:
+      BrEdrConnection(const std::string& id,
+                      std::unique_ptr<hci::Connection> link)
+      : id_(id),
+        link_(std::move(link)) {}
+      BrEdrConnection() = default;
+      ~BrEdrConnection() = default;
+
+      BrEdrConnection(BrEdrConnection&&) = default;
+      BrEdrConnection& operator=(BrEdrConnection&&) = default;
+
+      const std::string& device_id() const { return id_; }
+      hci::Connection* link() const { return link_.get(); }
+
+      //TODO(nickpollard) make this return something useful
+      BrEdrConnectionRefPtr AddRef() { return std::make_unique<BrEdrConnectionRef>(id_); }
+    private:
+      std::string id_;
+      std::unique_ptr<hci::Connection> link_;
+  };
 
 // Manages all activity related to connections in the BR/EDR section of the
 // controller, including whether the device can be connected to, incoming
@@ -97,25 +132,6 @@ class BrEdrConnectionManager final {
     FXL_DISALLOW_COPY_AND_ASSIGN(PendingRequestData);
   };
 
-  class BrEdrConnection {
-    public:
-      BrEdrConnection(const std::string& id,
-                      std::unique_ptr<hci::Connection> link)
-      : id_(id),
-        link_(std::move(link)) {}
-      BrEdrConnection() = default;
-      ~BrEdrConnection() = default;
-
-      BrEdrConnection(BrEdrConnection&&) = default;
-      BrEdrConnection& operator=(BrEdrConnection&&) = default;
-
-      const std::string& device_id() const { return id_; }
-      hci::Connection* link() const { return link_.get(); }
-    private:
-      std::string id_;
-      std::unique_ptr<hci::Connection> link_;
-  };
-
   // Reads the controller page scan settings.
   void ReadPageScanSettings();
 
@@ -153,7 +169,8 @@ class BrEdrConnectionManager final {
   void OnConnectResult(const std::string& device_identifier, hci::Status status, hci::ConnectionPtr link);
   BrEdrConnectionRefPtr AddConnectionRef(const std::string& device_id);
   void RequestCreateConnection(RemoteDevice* peer);
-  void InitializeConnection(common::DeviceAddress addr, std::unique_ptr<hci::Connection> link);
+  void InitializeConnection(common::DeviceAddress addr, std::unique_ptr<hci::Connection> link, bool locally_initiated);
+  void OnLocallyInitiatedConnection(RemoteDevice* peer);
 
   // Updates |cache_| with the given |link| and returns the corresponding
   // RemoteDevice.
@@ -208,7 +225,9 @@ class BrEdrConnectionManager final {
   // Outstanding connection requests based on remote device ID.
   std::unordered_map<std::string, PendingRequestData> pending_requests_;
 
-  std::unique_ptr<hci::BrEdrConnector> connector_;
+  // |connector_| must out-live this connection manager. Owned by the 
+  // gap::Adapter which also owns this, and ensures this is cleaned up first
+  hci::BrEdrConnector* connector_; // weak
 
   // Time after which a connection attempt is considered to have timed out. This
   // is configurable to allow unit tests to set a shorter value.

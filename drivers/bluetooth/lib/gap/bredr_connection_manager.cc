@@ -295,11 +295,9 @@ void BrEdrConnectionManager::OnConnectionRequest(
                                        hci::kCommandStatusEventCode);
 }
 
-void BrEdrConnectionManager::OnConnectionComplete(
-    const hci::EventPacket& event) {
+void BrEdrConnectionManager::OnConnectionComplete(const hci::EventPacket& event) {
   ZX_DEBUG_ASSERT(event.event_code() == hci::kConnectionCompleteEventCode);
-  const auto& params =
-      event.view().payload<hci::ConnectionCompleteEventParams>();
+  const auto& params = event.view().payload<hci::ConnectionCompleteEventParams>();
   bt_log(TRACE, "gap-bredr",
          "%s connection complete (status %#.2x, handle: %#.4x)",
          params.bd_addr.ToString().c_str(), params.status,
@@ -321,25 +319,33 @@ void BrEdrConnectionManager::OnConnectionComplete(
     return;
   }
 
-  // TODO(nickpollard) - cancel the pending timeout, if this was for the pending request
-  // This is invalid as moves the unique_ptr and then we use it below
   if (connector_->HasPendingRequestFor(addr)) {
     connector_->OnCreateConnectionComplete(hci::Status(params.status), std::move(conn_ptr));
     return;
   }
 
-  InitializeConnection(addr, std::move(conn_ptr));
+  InitializeConnection(addr, std::move(conn_ptr), false);
 }
 
 void BrEdrConnectionManager::InitializeConnection(
     common::DeviceAddress addr,
-    std::unique_ptr<hci::Connection> link)
+    std::unique_ptr<hci::Connection> link,
+    bool locally_initiated)
 {
+  ZX_DEBUG_ASSERT(link);
   ZX_DEBUG_ASSERT(link->ll_type() == hci::Connection::LinkType::kACL);
 
   RemoteDevice* device = cache_->FindDeviceByAddress(addr);
   if (!device) {
     device = cache_->NewDevice(addr, true);
+  }
+
+  // TODO(armansito): For now reject having more than one link with the same
+  // peer. This should change once this has more context on the local
+  // destination for remote initiated connections (see NET-321).
+  if (FindConnection(device->identifier()) != connections_.end()) {
+    bt_log(TRACE, "gap-bredr", "multiple links from device; connection refused");
+    link->Close();
   }
 
   device->MutBrEdr().SetConnectionState(
@@ -348,7 +354,7 @@ void BrEdrConnectionManager::InitializeConnection(
   // Interrogate this device to find out its version/capabilities.
   interrogator_.Start(
       device->identifier(), std::move(link),
-      [device, self = weak_ptr_factory_.GetWeakPtr()](auto status,
+      [device, self = weak_ptr_factory_.GetWeakPtr(), locally_initiated](auto status,
                                                       auto conn_ptr) {
         if (bt_is_error(status, WARN, "gap-bredr",
                         "interrogate failed, dropping connection")) {
@@ -384,7 +390,28 @@ void BrEdrConnectionManager::InitializeConnection(
         device->MutBrEdr().SetConnectionState(
             RemoteDevice::ConnectionState::kConnected);
         // TODO(NET-1019): Start SDP service discovery.
+        if (locally_initiated) {
+          self->OnLocallyInitiatedConnection(device);
+        }
       });
+}
+
+void BrEdrConnectionManager::OnLocallyInitiatedConnection(RemoteDevice* peer) {
+  auto conn_iter = FindConnection(peer->identifier());
+  ZX_DEBUG_ASSERT(conn_iter != connections_.end());
+
+  auto iter = pending_requests_.find(peer->identifier());
+  if (iter != pending_requests_.end()) {
+    // Remove the entry from |pending_requests_| before notifying the callbacks.
+    auto pending_req_data = std::move(iter->second);
+    pending_requests_.erase(iter);
+
+    pending_req_data.NotifyCallbacks(
+        hci::Status(), [&conn_iter] { return conn_iter->second.AddRef(); });
+  }
+
+  ZX_DEBUG_ASSERT(!connector_->request_pending());
+  TryCreateNextConnection();
 }
 
 void BrEdrConnectionManager::OnDisconnectionComplete(
@@ -474,7 +501,7 @@ void BrEdrConnectionManager::OnUserConfirmationRequest(
   hci_->command_channel()->SendCommand(std::move(reply), dispatcher_, nullptr);
 }
 
-bool BrEdrConnectionManager::Connect(const std::string& device_id, ConnectionResultCallback callback) {
+bool BrEdrConnectionManager::Connect(const std::string& device_id, ConnectionResultCallback on_connection_result) {
   if (!connector_) {
     bt_log(WARN, "gap-bredr", "connect called during shutdown!");
     return false;
@@ -499,14 +526,14 @@ bool BrEdrConnectionManager::Connect(const std::string& device_id, ConnectionRes
   }
 
   // If we are already waiting to connect to |device_id| then we store
-  // |callback| to be processed after the connection attempt completes (in
+  // |on_connection_result| to be processed after the connection attempt completes (in
   // either success of failure).
   auto pending_iter = pending_requests_.find(device_id);
   if (pending_iter != pending_requests_.end()) {
     ZX_DEBUG_ASSERT(FindConnection(device_id) == connections_.end());
     ZX_DEBUG_ASSERT(connector_->request_pending());
 
-    pending_iter->second.AddCallback(std::move(callback));
+    pending_iter->second.AddCallback(std::move(on_connection_result));
     return true;
   }
 
@@ -515,14 +542,14 @@ bool BrEdrConnectionManager::Connect(const std::string& device_id, ConnectionRes
   auto conn_ref = AddConnectionRef(device_id);
   if (conn_ref) {
     async::PostTask(dispatcher_, [conn_ref = std::move(conn_ref),
-                                  callback = std::move(callback)]() mutable {
+                                  on_connection_result = std::move(on_connection_result)]() mutable {
       // Do not report success if the link has been disconnected (e.g. via
       // Disconnect() or other circumstances).
       if (!conn_ref->active()) {
         bt_log(TRACE, "gap-bredr", "link disconnected, ref is inactive");
-        callback(hci::Status(common::HostError::kFailed), nullptr);
+        on_connection_result(hci::Status(common::HostError::kFailed), nullptr);
       } else {
-        callback(hci::Status(), std::move(conn_ref));
+        on_connection_result(hci::Status(), std::move(conn_ref));
       }
     });
 
@@ -531,7 +558,7 @@ bool BrEdrConnectionManager::Connect(const std::string& device_id, ConnectionRes
 
   peer->MutBrEdr().SetConnectionState(RemoteDevice::ConnectionState::kInitializing);
   pending_requests_[device_id] = 
-    PendingRequestData(peer->address(), std::move(callback));
+    PendingRequestData(peer->address(), std::move(on_connection_result));
 
   TryCreateNextConnection();
 
@@ -629,24 +656,7 @@ void BrEdrConnectionManager::RegisterLocalInitiatedLink(
 
   RemoteDevice* peer = UpdateRemoteDeviceWithLink(*link);
 
-  InitializeConnection(peer->address(), std::move(link));
-
-  //auto conn_iter = FindConnection(peer->identifier());
-  //ZX_DEBUG_ASSERT(conn_iter != connections_.end());
-
-//  auto iter = pending_requests_.find(peer->identifier());
-//  if (iter != pending_requests_.end()) {
-//    // Remove the entry from |pending_requests_| before notifying the callbacks.
-//    auto pending_req_data = std::move(iter->second);
-//    pending_requests_.erase(iter);
-//
-//    // TODO(nickpollard)
-//    pending_req_data.NotifyCallbacks(
-//        hci::Status(), [&conn_iter] { return nullptr; /*conn_iter->second.AddRef();*/ });
-//  }
-
-  ZX_DEBUG_ASSERT(!connector_->request_pending());
-  TryCreateNextConnection();
+  InitializeConnection(peer->address(), std::move(link), true);
 }
 
 RemoteDevice* BrEdrConnectionManager::UpdateRemoteDeviceWithLink(const hci::Connection& link) {
@@ -663,69 +673,8 @@ BrEdrConnectionRefPtr BrEdrConnectionManager::AddConnectionRef(const std::string
   if (iter == connections_.end())
     return nullptr;
 
-  // TODO(nickpollard) - fix?
-  //return iter->second.AddRef();
-  return nullptr;
+  return iter->second.AddRef();
 }
-
-/*
-BrEdrConnectionRefPtr BrEdrConnectionManager::InitializeConnection(
-    const std::string& device_id,
-    std::unique_ptr<hci::Connection> link)
-{
-  ZX_DEBUG_ASSERT(link);
-  ZX_DEBUG_ASSERT(link->ll_type() == hci::Connection::LinkType::kACL);
-
-  // TODO(armansito): For now reject having more than one link with the same
-  // peer. This should change once this has more context on the local
-  // destination for remote initiated connections (see NET-321).
-  if (FindConnection(device_id) != connections_.end()) {
-    bt_log(TRACE, "gap-bredr", "multiple links from device; connection refused");
-    link->Close();
-    return nullptr;
-  }
-
-  // Add the connection to the L2CAP table. Incoming data will be buffered until
-  // the channels are open.
-  auto self = weak_ptr_factory_.GetWeakPtr();
-  auto conn_param_update_cb = [self, handle = link->handle(),
-                               device_id](const auto& params) {
-    if (self) {
-      self->OnNewLEConnectionParams(device_id, handle, params);
-    }
-  };
-
-  auto link_error_cb = [self, device_id] {
-    bt_log(TRACE, "gap", "link error received from L2CAP");
-    if (self) {
-      self->Disconnect(device_id);
-    }
-  };
-
-  // Initialize connection.
-  auto conn = std::make_unique<internal::BrEdrConnection>(
-      device_id, std::move(link), dispatcher_, weak_ptr_factory_.GetWeakPtr());
-  conn->InitializeFixedChannels(data_domain_, gatt_,
-                                std::move(conn_param_update_cb),
-                                std::move(link_error_cb));
-
-  auto first_ref = conn->AddRef();
-  connections_[device_id] = std::move(conn);
-
-  // TODO(armansito): Should complete a few more things before returning the
-  // connection:
-  //    1. If this is the first time we connected to this device:
-  //      a. Obtain LE remote features
-  //      b. If master, obtain Peripheral Preferred Connection Parameters via
-  //         GATT if available
-  //      c. Initiate name discovery over GATT if complete name is unknown
-  //      e. If master, allow slave to initiate procedures (service discovery,
-  //         encryption setup, etc) for kLEConnectionPauseCentralMs before
-  //         updating the connection parameters to the slave's preferred values.
-
-  return first_ref;
-}
-*/
 
 }  // namespace gap
 }  // namespace btlib
