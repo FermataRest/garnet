@@ -29,38 +29,11 @@ class PairingDelegate;
 class RemoteDeviceCache;
 class BrEdrConnection;
 
-/*
-class BrEdrConnectionRef final {
- public:
-  BrEdrConnectionRef(const std::string& device_id) : device_id_(device_id), active_(true) {}
-
-  bool active() const { return active_; }
-
-  void set_closed_callback(fit::closure callback) {
-    closed_cb_ = std::move(callback);
-  }
-
-  const std::string& device_identifier() const { return device_id_; }
-
-  // Destroying this object releases its reference to the underlying connection.
-  ~BrEdrConnectionRef() = default;
- private:
-  std::string device_id_;
-  bool active_;
-  fit::closure closed_cb_;
-  //TODO(nickpollard) implement this
-  //fbl::RefPtr<BrEdrConnection> conn;
-};
-
-using BrEdrConnectionRefPtr = std::unique_ptr<BrEdrConnectionRef>;
-*/
-
-using BrEdrConnectionRefPtr = ConnectionRef<BrEdrConnection>;
-
 class BrEdrConnection {
   public:
-    using Ref = ConnectionRefInner<BrEdrConnection>;
-    using RefPtr = ConnectionRef<BrEdrConnection>;
+    using RefInner = ConnectionRefInner<BrEdrConnection>;
+    using Ref = ConnectionRef<BrEdrConnection>;
+
     BrEdrConnection(const std::string& id,
                     std::unique_ptr<hci::Connection> link)
     : id_(id),
@@ -74,11 +47,12 @@ class BrEdrConnection {
     const std::string& device_id() const { return id_; }
     hci::Connection* link() const { return link_.get(); }
 
-    RefPtr AddRef() {
-      return std::make_unique<Ref>(id_, link_->handle(), *this); 
+    Ref AddRef() {
+      return std::make_unique<RefInner>(id_, link_->handle(), *this); 
     }
 
     void DropRef(ConnectionRefInner<BrEdrConnection>* p);
+
   private:
     std::string id_;
     std::unique_ptr<hci::Connection> link_;
@@ -109,7 +83,7 @@ class BrEdrConnectionManager final {
   std::string GetPeerId(hci::ConnectionHandle handle) const;
 
   using ConnectionResultCallback =
-      fit::function<void(hci::Status, BrEdrConnectionRefPtr)>;
+      fit::function<void(hci::Status, BrEdrConnection::Ref)>;
   bool Connect(const std::string& device_identifier,
                ConnectionResultCallback callback);
 
@@ -130,7 +104,7 @@ class BrEdrConnectionManager final {
 
     // Notifies all elements in |callbacks| with |status| and the result of
     // |func|.
-    using RefFunc = fit::function<BrEdrConnectionRefPtr()>;
+    using RefFunc = fit::function<BrEdrConnection::Ref()>;
     void NotifyCallbacks(hci::Status status, const RefFunc& func);
 
     const common::DeviceAddress& address() const { return address_; }
@@ -177,7 +151,7 @@ class BrEdrConnectionManager final {
   void RegisterLocalInitiatedLink(hci::ConnectionPtr link);
   void TryCreateNextConnection();
   void OnConnectResult(const std::string& device_identifier, hci::Status status, hci::ConnectionPtr link);
-  BrEdrConnectionRefPtr AddConnectionRef(const std::string& device_id);
+  BrEdrConnection::Ref AddConnectionRef(const std::string& device_id);
   void RequestCreateConnection(RemoteDevice* peer);
   void InitializeConnection(common::DeviceAddress addr, std::unique_ptr<hci::Connection> link, bool locally_initiated);
   void OnLocallyInitiatedConnection(RemoteDevice* peer);

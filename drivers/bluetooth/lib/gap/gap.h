@@ -124,6 +124,8 @@ constexpr uint16_t kLEScanSlowWindow2Coded = 0x006C;    // 67.5 ms
 
 // Timeout used for the LE Create Connection command.
 constexpr int64_t kLECreateConnectionTimeoutMs = 20000;  // 20 s
+// Timeout used for the BrEdr Create Connection command.
+constexpr int64_t kBrEdrCreateConnectionTimeoutMs = 20000;  // 20 s
 
 // Connection Interval Timing Parameters (see v5.0, Vol 3, Part C,
 // Section 9.3.12 and Appendix A)

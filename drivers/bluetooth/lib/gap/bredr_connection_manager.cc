@@ -96,7 +96,7 @@ BrEdrConnectionManager::BrEdrConnectionManager(
       page_scan_window_(0),
       use_interlaced_scan_(use_interlaced_scan),
       connector_(connector),
-      request_timeout_ms_(20000), // TODO(nickpollard) make this a constant
+      request_timeout_ms_(kBrEdrCreateConnectionTimeoutMs),
       dispatcher_(async_get_default_dispatcher()),
       weak_ptr_factory_(this) {
   ZX_DEBUG_ASSERT(hci_);
@@ -668,7 +668,7 @@ RemoteDevice* BrEdrConnectionManager::UpdateRemoteDeviceWithLink(const hci::Conn
   return peer;
 }
 
-BrEdrConnectionRefPtr BrEdrConnectionManager::AddConnectionRef(const std::string& device_id) {
+BrEdrConnection::Ref BrEdrConnectionManager::AddConnectionRef(const std::string& device_id) {
   auto iter = FindConnection(device_id);
   if (iter == connections_.end())
     return nullptr;
