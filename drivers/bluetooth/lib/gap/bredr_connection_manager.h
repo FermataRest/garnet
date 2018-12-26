@@ -9,6 +9,7 @@
 
 #include "garnet/drivers/bluetooth/lib/data/domain.h"
 #include "garnet/drivers/bluetooth/lib/gap/bredr_interrogator.h"
+#include "garnet/drivers/bluetooth/lib/gap/connection_ref.h"
 #include "garnet/drivers/bluetooth/lib/gap/remote_device.h"
 #include "garnet/drivers/bluetooth/lib/hci/bredr_connector.h"
 #include "garnet/drivers/bluetooth/lib/hci/command_channel.h"
@@ -28,6 +29,7 @@ class PairingDelegate;
 class RemoteDeviceCache;
 class BrEdrConnection;
 
+/*
 class BrEdrConnectionRef final {
  public:
   BrEdrConnectionRef(const std::string& device_id) : device_id_(device_id), active_(true) {}
@@ -51,28 +53,36 @@ class BrEdrConnectionRef final {
 };
 
 using BrEdrConnectionRefPtr = std::unique_ptr<BrEdrConnectionRef>;
+*/
 
-  class BrEdrConnection {
-    public:
-      BrEdrConnection(const std::string& id,
-                      std::unique_ptr<hci::Connection> link)
-      : id_(id),
-        link_(std::move(link)) {}
-      BrEdrConnection() = default;
-      ~BrEdrConnection() = default;
+using BrEdrConnectionRefPtr = ConnectionRef<BrEdrConnection>;
 
-      BrEdrConnection(BrEdrConnection&&) = default;
-      BrEdrConnection& operator=(BrEdrConnection&&) = default;
+class BrEdrConnection {
+  public:
+    using Ref = ConnectionRefInner<BrEdrConnection>;
+    using RefPtr = ConnectionRef<BrEdrConnection>;
+    BrEdrConnection(const std::string& id,
+                    std::unique_ptr<hci::Connection> link)
+    : id_(id),
+      link_(std::move(link)) {}
+    BrEdrConnection() = default;
+    ~BrEdrConnection() = default;
 
-      const std::string& device_id() const { return id_; }
-      hci::Connection* link() const { return link_.get(); }
+    BrEdrConnection(BrEdrConnection&&) = default;
+    BrEdrConnection& operator=(BrEdrConnection&&) = default;
 
-      //TODO(nickpollard) make this return something useful
-      BrEdrConnectionRefPtr AddRef() { return std::make_unique<BrEdrConnectionRef>(id_); }
-    private:
-      std::string id_;
-      std::unique_ptr<hci::Connection> link_;
-  };
+    const std::string& device_id() const { return id_; }
+    hci::Connection* link() const { return link_.get(); }
+
+    RefPtr AddRef() {
+      return std::make_unique<Ref>(id_, link_->handle(), *this); 
+    }
+
+    void DropRef(ConnectionRefInner<BrEdrConnection>* p);
+  private:
+    std::string id_;
+    std::unique_ptr<hci::Connection> link_;
+};
 
 // Manages all activity related to connections in the BR/EDR section of the
 // controller, including whether the device can be connected to, incoming

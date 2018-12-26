@@ -545,7 +545,7 @@ bool BrEdrConnectionManager::Connect(const std::string& device_id, ConnectionRes
                                   on_connection_result = std::move(on_connection_result)]() mutable {
       // Do not report success if the link has been disconnected (e.g. via
       // Disconnect() or other circumstances).
-      if (!conn_ref->active()) {
+      if (!conn_ref->Active()) {
         bt_log(TRACE, "gap-bredr", "link disconnected, ref is inactive");
         on_connection_result(hci::Status(common::HostError::kFailed), nullptr);
       } else {

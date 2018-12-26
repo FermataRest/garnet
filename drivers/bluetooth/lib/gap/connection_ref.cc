@@ -4,41 +4,45 @@
 
 #include "connection_ref.h"
 
-ConnectionRef::ConnectionRef(
+/*
+ConnectionRefInner::ConnectionRefInner(
     const std::string& device_id,
     hci::ConnectionHandle handle,
-    ReleaseCallback release_cb
+    //ReleaseCallback release_cb
+    ConnectionType& connection)
     ) : active_(true),
         device_id_(device_id),
         handle_(handle),
-        release_cb_(std::move(release_cb)) {
+        //release_cb_(std::move(release_cb))
+        connection_(connection)
+{
   ZX_DEBUG_ASSERT(!device_id_.empty());
   ZX_DEBUG_ASSERT(manager_);
   ZX_DEBUG_ASSERT(handle_);
 }
 
-ConnectionRef::~ConnectionRef() {
+ConnectionRefInner::~ConnectionRefInner() {
   ZX_DEBUG_ASSERT(thread_checker_.IsCreationThreadCurrent());
 
-  if (active_) {
+  if (active_)
     Release();
-  }
 };
 
-void ConnectionRef::Release() {
+void ConnectionRefInner::Release() {
   ZX_DEBUG_ASSERT(thread_checker_.IsCreationThreadCurrent());
   ZX_DEBUG_ASSERT(active_);
 
   active_ = false;
-  release_cb_(this);
+  connection_->DropRef(ref);
 }
 
-void ConnectionRef::MarkClosed() {
+void ConnectionRefInner::MarkClosed() {
   active_ = false;
   if (closed_cb_) {
     // Move the callback out of |closed_cb_| to prevent it from deleting itself
     // by deleting |this|.
-    auto f = std::move(closed_cb_);
-    f();
+    auto on_close = std::move(closed_cb_);
+    on_close();
   }
 }
+*/
