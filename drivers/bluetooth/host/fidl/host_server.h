@@ -99,7 +99,7 @@ class HostServer : public AdapterServerBase<fuchsia::bluetooth::host::Host>,
   // initiated by a user via a client of Host.fidl, or automatically by the GAP
   // adapter
   void OnConnectLe(btlib::gap::LowEnergyConnectionRefPtr conn_ref, bool auto_connect);
-  void OnConnectBrEdr(btlib::gap::BrEdrConnectionRefPtr conn_ref, bool auto_connect);
+  void OnConnectBrEdr(btlib::gap::BrEdrConnection::Ref conn_ref, bool auto_connect);
 
   // Called when |server| receives a channel connection error.
   void OnConnectionError(Server* server);
@@ -152,7 +152,7 @@ class HostServer : public AdapterServerBase<fuchsia::bluetooth::host::Host>,
   std::unordered_map<std::string, btlib::gap::LowEnergyConnectionRefPtr>
       le_connections_;
 
-  std::unordered_map<std::string, btlib::gap::BrEdrConnectionRefPtr>
+  std::unordered_map<std::string, btlib::gap::BrEdrConnection::Ref>
       bredr_connections_;
 
   // Keep this as the last member to make sure that all weak pointers are

@@ -48,14 +48,40 @@ class BrEdrConnection {
     hci::Connection* link() const { return link_.get(); }
 
     Ref AddRef() {
-      return std::make_unique<RefInner>(id_, link_->handle(), *this); 
+      auto conn_ref = std::make_unique<RefInner>(id_, link_->handle(), *this); 
+      ZX_ASSERT(conn_ref);
+      refs_.insert(conn_ref.get());
+
+      bt_log(TRACE, "gap-bredr", "added ref (handle %#.4x, count: %lu)",
+             link_->handle(), ref_count());
+
+      return conn_ref;
     }
 
-    void DropRef(ConnectionRefInner<BrEdrConnection>* p);
+    size_t ref_count() const { return refs_.size(); }
+
+    void DropRef(RefInner* ref) {
+      ZX_DEBUG_ASSERT(ref);
+
+      __UNUSED size_t res = refs_.erase(ref);
+      ZX_DEBUG_ASSERT_MSG(res == 1u, "DropRef called with wrong connection reference");
+      bt_log(TRACE, "gap-bredr", "dropped ref (handle: %#.4x, count: %lu)", link_->handle(), ref_count());
+    }
+
+    void CloseRefs() {
+      for (auto* ref : refs_)
+        ref->MarkClosed();
+
+      refs_.clear();
+    }
 
   private:
     std::string id_;
     std::unique_ptr<hci::Connection> link_;
+
+    // BrEdrConnectionManager is responsible for making sure that these
+    // pointers are always valid.
+    std::unordered_set<RefInner*> refs_;
 };
 
 // Manages all activity related to connections in the BR/EDR section of the

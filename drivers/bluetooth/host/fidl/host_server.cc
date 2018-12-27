@@ -319,20 +319,17 @@ void HostServer::OnConnectLe(btlib::gap::LowEnergyConnectionRefPtr conn_ref,
   le_connections_[id] = std::move(conn_ref);
 }
 
-void HostServer::OnConnectBrEdr(btlib::gap::BrEdrConnectionRefPtr conn_ref, bool auto_connect) {
+void HostServer::OnConnectBrEdr(btlib::gap::BrEdrConnection::Ref conn_ref, bool auto_connect) {
   ZX_DEBUG_ASSERT(conn_ref);
 
-  // TODO(nickpollard)
   const auto& id = conn_ref->device_identifier();
-  auto iter = bredr_connections_.find(id);
-  if (iter != bredr_connections_.end()) {
-    bt_log(WARN, "bt-host", "%s device already connected; reference dropped",
-           (auto_connect ? "auto-connected" : "manually-connected"));
+  if (bredr_connections_.find(id) != bredr_connections_.end()) {
+    bt_log(WARN, "bt-host", "%s device already connected; reference dropped", (auto_connect ? "auto-connected" : "manually-connected"));
     return;
   }
 
   bt_log(TRACE, "bt-host", "BrEdr device %s: %s ",
-         (auto_connect ? "auto-connected" : "manually_connected"), id.c_str());
+         (auto_connect ? "auto-connected" : "manually-connected"), id.c_str());
   conn_ref->set_closed_callback([self = weak_ptr_factory_.GetWeakPtr(), id] {
     if (self)
       self->bredr_connections_.erase(id);

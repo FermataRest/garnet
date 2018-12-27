@@ -554,7 +554,7 @@ void Adapter::InitializeStep4(InitializeCallback callback) {
     bredr_connection_manager_ = std::make_unique<BrEdrConnectionManager>(
         hci_, &device_cache_, data_domain_,
         state_.features().HasBit(0, hci::LMPFeature::kInterlacedPageScan),
-        hci_bredr_connector_.get() // TODO(nickpollard) uh-oh, sharing unique_ptr?
+        hci_bredr_connector_.get()
         );
 
     hci::InquiryMode mode = hci::InquiryMode::kStandard;

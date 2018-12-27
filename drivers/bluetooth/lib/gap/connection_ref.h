@@ -30,7 +30,7 @@ template <typename ConnectionType>
     void Release();
   
     // Sets a callback to be called when the underlying connection is closed.
-    void SetClosedCallback(fit::closure callback) { closed_cb_ = std::move(callback); }
+    void set_closed_callback(fit::closure callback) { closed_cb_ = std::move(callback); }
   
     // Returns true if the underlying connection is still active.
     bool Active() const { return active_; }
@@ -38,7 +38,7 @@ template <typename ConnectionType>
     // Destroying this object releases its reference to the underlying connection.
     ~ConnectionRefInner();
   
-    const std::string& DeviceId() const { return device_id_; }
+    const std::string& device_identifier() const { return device_id_; }
     hci::ConnectionHandle Connection() const { return handle_; }
   
     // Called when the underlying connection is closed. Notifies |closed_cb_|.
