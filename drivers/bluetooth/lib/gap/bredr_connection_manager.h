@@ -10,6 +10,7 @@
 #include "garnet/drivers/bluetooth/lib/data/domain.h"
 #include "garnet/drivers/bluetooth/lib/gap/bredr_interrogator.h"
 #include "garnet/drivers/bluetooth/lib/gap/connection_ref.h"
+#include "garnet/drivers/bluetooth/lib/gap/pending_connection_request.h"
 #include "garnet/drivers/bluetooth/lib/gap/remote_device.h"
 #include "garnet/drivers/bluetooth/lib/hci/bredr_connector.h"
 #include "garnet/drivers/bluetooth/lib/hci/command_channel.h"
@@ -110,38 +111,11 @@ class BrEdrConnectionManager final {
 
   using ConnectionResultCallback =
       fit::function<void(hci::Status, BrEdrConnection::Ref)>;
+
   bool Connect(const std::string& device_identifier,
                ConnectionResultCallback callback);
 
  private:
-  class PendingRequestData {
-   public:
-    PendingRequestData(const common::DeviceAddress& address,
-                       ConnectionResultCallback first_callback);
-    PendingRequestData() = default;
-    ~PendingRequestData() = default;
-
-    PendingRequestData(PendingRequestData&&) = default;
-    PendingRequestData& operator=(PendingRequestData&&) = default;
-
-    void AddCallback(ConnectionResultCallback cb) {
-      callbacks_.push_back(std::move(cb));
-    }
-
-    // Notifies all elements in |callbacks| with |status| and the result of
-    // |func|.
-    using RefFunc = fit::function<BrEdrConnection::Ref()>;
-    void NotifyCallbacks(hci::Status status, const RefFunc& func);
-
-    const common::DeviceAddress& address() const { return address_; }
-
-   private:
-    common::DeviceAddress address_;
-    std::list<ConnectionResultCallback> callbacks_;
-
-    FXL_DISALLOW_COPY_AND_ASSIGN(PendingRequestData);
-  };
-
   // Reads the controller page scan settings.
   void ReadPageScanSettings();
 
@@ -233,7 +207,7 @@ class BrEdrConnectionManager final {
   bool use_interlaced_scan_;
 
   // Outstanding connection requests based on remote device ID.
-  std::unordered_map<std::string, PendingRequestData> pending_requests_;
+  std::unordered_map<std::string, PendingConnectRequest<BrEdrConnection>> pending_requests_;
 
   // |connector_| must out-live this connection manager. Owned by the 
   // gap::Adapter which also owns this, and ensures this is cleaned up first

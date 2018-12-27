@@ -53,22 +53,6 @@ void SetPageScanEnabled(bool enabled, fxl::RefPtr<hci::Transport> hci,
 
 }  // namespace
 
-BrEdrConnectionManager::PendingRequestData::PendingRequestData(
-    const common::DeviceAddress& address, ConnectionResultCallback first_callback)
-    : address_(address) {
-  callbacks_.push_back(std::move(first_callback));
-}
-
-void BrEdrConnectionManager::PendingRequestData::NotifyCallbacks(
-    hci::Status status, const RefFunc& func) {
-  ZX_DEBUG_ASSERT(!callbacks_.empty());
-  for (const auto& callback : callbacks_) {
-    callback(status, func());
-  }
-}
-
-
-
 hci::CommandChannel::EventHandlerId BrEdrConnectionManager::AddEventHandler(
     const hci::EventCode& code, hci::CommandChannel::EventCallback cb) {
   auto self = weak_ptr_factory_.GetWeakPtr();
@@ -558,7 +542,7 @@ bool BrEdrConnectionManager::Connect(const std::string& device_id, ConnectionRes
 
   peer->MutBrEdr().SetConnectionState(RemoteDevice::ConnectionState::kInitializing);
   pending_requests_[device_id] = 
-    PendingRequestData(peer->address(), std::move(on_connection_result));
+    PendingConnectRequest<BrEdrConnection>(peer->address(), std::move(on_connection_result));
 
   TryCreateNextConnection();
 
