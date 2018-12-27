@@ -240,8 +240,10 @@ class BrEdrConnectionManagerTest : public TestingBase {
     device_cache_ = std::make_unique<RemoteDeviceCache>();
     data_domain_ = data::testing::FakeDomain::Create();
     data_domain_->Initialize();
+    auto hci = transport();
+    connector_ = std::make_unique<hci::BrEdrConnector>(hci, async_get_default_dispatcher());
     connection_manager_ = std::make_unique<BrEdrConnectionManager>(
-        transport(), device_cache_.get(), data_domain_, true, nullptr /* TODO(nickpollard) */);
+        hci, device_cache_.get(), data_domain_, true, connector_.get());
 
     StartTestDevice();
   }
@@ -295,6 +297,7 @@ class BrEdrConnectionManagerTest : public TestingBase {
 
  private:
   std::unique_ptr<BrEdrConnectionManager> connection_manager_;
+  std::unique_ptr<hci::BrEdrConnector> connector_;
   std::unique_ptr<RemoteDeviceCache> device_cache_;
   fbl::RefPtr<data::testing::FakeDomain> data_domain_;
 
