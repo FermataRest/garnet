@@ -286,11 +286,16 @@ void BrEdrConnectionManager::OnConnectionComplete(const hci::EventPacket& event)
          "%s connection complete (status %#.2x, handle: %#.4x)",
          params.bd_addr.ToString().c_str(), params.status,
          params.connection_handle);
-  if (hci_is_error(event, WARN, "gap-bredr", "connection error")) {
-    return;
-  }
+
   common::DeviceAddress addr(common::DeviceAddress::Type::kBREDR,
                              params.bd_addr);
+
+  if (hci_is_error(event, WARN, "gap-bredr", "connection error")) {
+    if (connector_->HasPendingRequestFor(addr)) {
+      connector_->OnCreateConnectionComplete(hci::Status(params.status), nullptr);
+    }
+    return;
+  }
 
   // TODO(jamuraa): support non-master connections.
   auto conn_ptr = hci::Connection::CreateACL(
