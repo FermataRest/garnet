@@ -145,7 +145,10 @@ void LowEnergyConnector::CancelInternal(bool timed_out) {
   // mean that we have processed the corresponding LE Connection Complete
   // event). Below we mark the request as canceled and tell the controller to
   // cancel its pending connection attempt.
-  pending_request_->Timeout();
+  if (timed_out)
+    pending_request_->Timeout();
+  else
+    pending_request_->Cancel();
 
   request_timeout_task_.Cancel();
 
