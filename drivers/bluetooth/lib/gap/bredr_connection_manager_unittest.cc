@@ -792,6 +792,9 @@ TEST_F(GAP_BrEdrConnectionManagerTest, ConnectSingleDevice) {
   EXPECT_EQ(dev->identifier(), conn_ref->device_identifier());
   EXPECT_FALSE(dev->temporary());
   EXPECT_EQ(RemoteDevice::ConnectionState::kConnected, dev->bredr()->connection_state());
+
+  test_device()->QueueCommandTransaction(CommandTransaction(
+      kDisconnect, {&kDisconnectRsp, &kDisconnectionComplete}));
 }
 
 #undef COMMAND_COMPLETE_RSP
