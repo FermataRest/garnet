@@ -68,6 +68,9 @@ void TestController::SetTransactionCallback(
 
 void TestController::OnCommandPacketReceived(
     const common::PacketView<hci::CommandHeader>& command_packet) {
+  auto opcode = command_packet.header().opcode;
+  printf("Received command packet: opcode 0x%x\n", opcode);
+
   ASSERT_FALSE(cmd_transactions_.empty())
       << "Received unexpected command packet";
 

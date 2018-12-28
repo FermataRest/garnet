@@ -9,6 +9,7 @@
 #include "garnet/drivers/bluetooth/lib/gap/remote_device_cache.h"
 #include "garnet/drivers/bluetooth/lib/hci/hci.h"
 #include "garnet/drivers/bluetooth/lib/testing/fake_controller_test.h"
+#include "garnet/drivers/bluetooth/lib/testing/fake_device.h"
 #include "garnet/drivers/bluetooth/lib/testing/test_controller.h"
 
 namespace btlib {
@@ -122,6 +123,23 @@ const auto kConnectionComplete = common::CreateStaticByteBuffer(
     0x01,                       // link_type (ACL)
     0x00                        // encryption not enabled
 );
+
+const auto kCreateConnection = common::CreateStaticByteBuffer(
+    LowerBits(hci::kCreateConnection),
+    UpperBits(hci::kCreateConnection), 
+    0x0d,                    // parameter_total_size (13 bytes)
+    TEST_DEV_ADDR_BYTES_LE,  // peer address
+    LowerBits(hci::EnableAllPacketTypes), // allowable packet types
+    UpperBits(hci::EnableAllPacketTypes), // allowable packet types
+    0x02,                    // page_scan_repetition_mode (R2)
+    0x00,                    // reserved
+    0x00, 0x00,              // clock_offset
+    0x00                     // allow_role_switch (don't)
+);
+
+const auto kCreateConnectionRsp = COMMAND_STATUS_RSP(
+    hci::kCreateConnection, hci::StatusCode::kSuccess);
+
 const auto kRemoteNameRequest = common::CreateStaticByteBuffer(
     LowerBits(hci::kRemoteNameRequest), UpperBits(hci::kRemoteNameRequest),
     0x0a,                    // parameter_total_size (10 bytes)
@@ -274,10 +292,30 @@ class BrEdrConnectionManagerTest : public TestingBase {
 
   RemoteDeviceCache* device_cache() const { return device_cache_.get(); }
 
+  using DeviceList = std::unordered_set<common::DeviceAddress>;
+  const DeviceList& connected_devices() const { return connected_devices_; }
+
   void QueueSuccessfulIncomingConn() const {
     test_device()->QueueCommandTransaction(CommandTransaction(
         kAcceptConnectionRequest,
         {&kAcceptConnectionRequestRsp, &kConnectionComplete}));
+    test_device()->QueueCommandTransaction(CommandTransaction(
+        kRemoteNameRequest,
+        {&kRemoteNameRequestRsp, &kRemoteNameRequestComplete}));
+    test_device()->QueueCommandTransaction(CommandTransaction(
+        kReadRemoteVersionInfo,
+        {&kReadRemoteVersionInfoRsp, &kRemoteVersionInfoComplete}));
+    test_device()->QueueCommandTransaction(CommandTransaction(
+        kReadRemoteSupportedFeatures, {&kReadRemoteSupportedFeaturesRsp,
+                                       &kReadRemoteSupportedFeaturesComplete}));
+    test_device()->QueueCommandTransaction(CommandTransaction(
+        kReadRemoteExtended1,
+        {&kReadRemoteExtendedFeaturesRsp, &kReadRemoteExtended1Complete}));
+    test_device()->QueueCommandTransaction(CommandTransaction(
+        kReadRemoteExtended2,
+        {&kReadRemoteExtendedFeaturesRsp, &kReadRemoteExtended2Complete}));
+  }
+  void QueueSuccessfulDiscovery() const {
     test_device()->QueueCommandTransaction(CommandTransaction(
         kRemoteNameRequest,
         {&kRemoteNameRequestRsp, &kRemoteNameRequestComplete}));
@@ -300,6 +338,8 @@ class BrEdrConnectionManagerTest : public TestingBase {
   std::unique_ptr<hci::BrEdrConnector> connector_;
   std::unique_ptr<RemoteDeviceCache> device_cache_;
   fbl::RefPtr<data::testing::FakeDomain> data_domain_;
+
+  DeviceList connected_devices_;
 
   FXL_DISALLOW_COPY_AND_ASSIGN(BrEdrConnectionManagerTest);
 };
@@ -704,6 +744,54 @@ TEST_F(GAP_BrEdrConnectionManagerTest, ConnectedDeviceTimeout) {
   EXPECT_FALSE(dev->connected());
 
   EXPECT_EQ("", connmgr()->GetPeerId(kConnectionHandle));
+}
+
+// Successful connection to single device
+TEST_F(GAP_BrEdrConnectionManagerTest, ConnectSingleDevice) {
+
+  // Queue up the connection
+  test_device()->QueueCommandTransaction(
+      CommandTransaction(kCreateConnection, {&kCreateConnectionRsp, &kConnectionComplete}));
+  QueueSuccessfulDiscovery();
+
+  //test_device()->QueueCommandTransaction( CommandTransaction(kRequestName, {})
+  //test_device()->QueueCommandTransaction( CommandTransaction(kReadRemoteVersionInfo, {})
+  //test_device()->QueueCommandTransaction( CommandTransaction(kReadRemoteSupportedVersion, {})
+
+  auto* dev = device_cache()->NewDevice(kTestDevAddr, true);
+  EXPECT_TRUE(dev->temporary());
+
+  //auto fake_dev = std::make_unique<testing::FakeDevice>(kTestDevAddr);
+
+  //test_device()->AddDevice(std::move(fake_dev));
+
+  // Initialize as error to verify that |callback| assigns success.
+  hci::Status status(common::HostError::kFailed);
+  BrEdrConnection::Ref conn_ref;
+  auto callback = [&status, &conn_ref](auto cb_status, auto cb_conn_ref) {
+    EXPECT_TRUE(cb_conn_ref);
+    status = cb_status;
+    conn_ref = std::move(cb_conn_ref);
+    EXPECT_TRUE(conn_ref->Active());
+  };
+
+  EXPECT_TRUE(connmgr()->Connect(dev->identifier(), callback));
+  EXPECT_TRUE(connected_devices().empty());
+  ASSERT_TRUE(dev->bredr());
+  EXPECT_EQ(RemoteDevice::ConnectionState::kInitializing, dev->bredr()->connection_state());
+
+  RunLoopUntilIdle();
+
+  //EXPECT_TRUE(status);
+  EXPECT_EQ(status.ToString(), hci::Status().ToString());
+  //EXPECT_EQ(1u, connected_devices().size());
+  //EXPECT_EQ(1u, connected_devices().count(kTestDevAddr));
+
+  ASSERT_TRUE(conn_ref);
+  EXPECT_TRUE(conn_ref->Active());
+  EXPECT_EQ(dev->identifier(), conn_ref->device_identifier());
+  EXPECT_FALSE(dev->temporary());
+  EXPECT_EQ(RemoteDevice::ConnectionState::kConnected, dev->bredr()->connection_state());
 }
 
 #undef COMMAND_COMPLETE_RSP

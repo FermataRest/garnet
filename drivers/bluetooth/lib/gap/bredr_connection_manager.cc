@@ -167,7 +167,7 @@ std::string BrEdrConnectionManager::GetPeerId(
     return "";
   }
 
-  auto* device = cache_->FindDeviceByAddress(it->second.link()->peer_address());
+  auto* device = cache_->FindDeviceByAddress(it->second.link().peer_address());
   ZX_DEBUG_ASSERT_MSG(device, "Couldn't find device for handle %#.4x", handle);
   return device->identifier();
 }
@@ -417,12 +417,12 @@ void BrEdrConnectionManager::OnDisconnectionComplete(
     return;
   }
 
-  auto* device = cache_->FindDeviceByAddress(it->second.link()->peer_address());
+  auto* device = cache_->FindDeviceByAddress(it->second.link().peer_address());
   ZX_DEBUG_ASSERT_MSG(device, "Couldn't find RemoteDevice for handle: %#.4x",
                       handle);
   device->MutBrEdr().SetConnectionState(
       RemoteDevice::ConnectionState::kNotConnected);
-  auto conn = std::move(it->second.link());
+  auto conn = std::move(it->second);
   connections_.erase(it);
 
   bt_log(INFO, "gap-bredr",
@@ -433,7 +433,7 @@ void BrEdrConnectionManager::OnDisconnectionComplete(
   data_domain_->RemoveConnection(handle);
 
   // Connection is already closed, so we don't need to send a disconnect.
-  conn->set_closed();
+  conn.link().set_closed();
 }
 
 void BrEdrConnectionManager::OnIOCapabilitiesRequest(
@@ -639,7 +639,6 @@ void BrEdrConnectionManager::RegisterLocalInitiatedLink(
   bt_log(INFO, "gap-bredr", "new connection %s", link->ToString().c_str());
 
   RemoteDevice* peer = UpdateRemoteDeviceWithLink(*link);
-
   InitializeConnection(peer->address(), std::move(link), true);
 }
 

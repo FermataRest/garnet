@@ -52,7 +52,7 @@ template <typename ConnectionType>
     std::string device_id_;
     hci::ConnectionHandle handle_;
     fit::closure closed_cb_;
-    fit::function<void(ConnectionRefInner)> release_cb_;
+    //fit::function<void(ConnectionRefInner)> release_cb_;
     fxl::ThreadChecker thread_checker_;
     // ConnectionType must be a type with a `DropRef` method
     // Guaranteed to be valid whilst this ref is valid

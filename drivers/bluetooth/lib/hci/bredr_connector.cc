@@ -4,15 +4,11 @@
 
 #include "bredr_connector.h"
 
-//#include <endian.h>
-//#include <zircon/assert.h>
-
 #include "garnet/drivers/bluetooth/lib/common/log.h"
 #include "garnet/drivers/bluetooth/lib/hci/defaults.h"
 #include "garnet/drivers/bluetooth/lib/hci/hci.h"
 #include "garnet/drivers/bluetooth/lib/hci/transport.h"
 #include "garnet/drivers/bluetooth/lib/hci/util.h"
-//#include "lib/fxl/time/time_delta.h"
 
 namespace btlib {
 namespace hci {

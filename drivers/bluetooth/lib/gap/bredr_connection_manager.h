@@ -28,7 +28,6 @@ namespace gap {
 
 class PairingDelegate;
 class RemoteDeviceCache;
-class BrEdrConnection;
 
 class BrEdrConnection {
   public:
@@ -38,15 +37,25 @@ class BrEdrConnection {
     BrEdrConnection(const std::string& id,
                     std::unique_ptr<hci::Connection> link)
     : id_(id),
-      link_(std::move(link)) {}
-    BrEdrConnection() = default;
-    ~BrEdrConnection() = default;
+      link_(std::move(link)) {
+      printf("Constructing BrEdrConnection.\n");
+      }
+    BrEdrConnection() = delete;
+    //~BrEdrConnection() = default;
+    ~BrEdrConnection() {
+      if (link_)
+        printf("Destructing BrEdrConnection.\n");
+    }
 
     BrEdrConnection(BrEdrConnection&&) = default;
     BrEdrConnection& operator=(BrEdrConnection&&) = default;
 
+    // Move-only
+    BrEdrConnection& operator=(const BrEdrConnection&) = delete;
+    BrEdrConnection(const BrEdrConnection&) = delete;
+
     const std::string& device_id() const { return id_; }
-    hci::Connection* link() const { return link_.get(); }
+    hci::Connection& link() const { return *link_.get(); }
 
     Ref AddRef() {
       auto conn_ref = std::make_unique<RefInner>(id_, link_->handle(), *this); 
@@ -67,6 +76,7 @@ class BrEdrConnection {
       __UNUSED size_t res = refs_.erase(ref);
       ZX_DEBUG_ASSERT_MSG(res == 1u, "DropRef called with wrong connection reference");
       bt_log(TRACE, "gap-bredr", "dropped ref (handle: %#.4x, count: %lu)", link_->handle(), ref_count());
+      // TODO(nickpollard) - actually release the reference if ref_count == 0
     }
 
     void CloseRefs() {
