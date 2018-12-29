@@ -98,12 +98,25 @@ void BrEdrConnector::OnCreateConnectionComplete(Status status, ConnectionPtr lin
 
   request_timeout_task_.Cancel();
 
+  if (!status) {
+    // The "Unknown Connect Identifier" error code is returned if this event
+    // was sent due to a successful cancelation via the
+    // HCI_LE_Create_Connection_Cancel command (sent by Cancel()).
+    if (pending_request_->TimedOut()) {
+      status = Status(common::HostError::kTimedOut);
+    } else if (status.protocol_error() == StatusCode::kUnknownConnectionId) {
+      status = Status(common::HostError::kCanceled);
+    }
+  }
+
   auto status_cb = std::move(pending_request_).value().OnStatus();
   pending_request_.reset();
   status_cb(status, std::move(link));
 }
 
 void BrEdrConnector::OnCreateConnectionTimeout() {
+  // TODO(nickpollard)
+  printf("CANCELLED!\n");
   ZX_DEBUG_ASSERT(pending_request_);
   bt_log(INFO, "hci-bredr", "create connection timed out: canceling request");
   CancelInternal(true);
@@ -129,6 +142,7 @@ void BrEdrConnector::CancelInternal(bool timed_out) {
 
   auto complete_cb = [](auto id, const EventPacket& event) {
     hci_is_error(event, WARN, "hci-bredr", "failed to cancel connection request");
+    // TODO(nickpollard) - call our actuall callback
   };
   // What packets do we send for BrEdr Connection?
   auto cancel = CommandPacket::New(kCreateConnectionCancel, sizeof(CreateConnectionCancelCommandParams));

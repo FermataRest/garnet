@@ -69,11 +69,11 @@ void TestController::SetTransactionCallback(
 void TestController::OnCommandPacketReceived(
     const common::PacketView<hci::CommandHeader>& command_packet) {
   // TODO(nickpollard)
-  //auto opcode = command_packet.header().opcode;
+  auto opcode = command_packet.header().opcode;
   //printf("Received command packet: opcode 0x%x\n", opcode);
 
   ASSERT_FALSE(cmd_transactions_.empty())
-      << "Received unexpected command packet";
+      << "Received unexpected command packet with opcode:" << opcode;
 
   auto& current = cmd_transactions_.front();
   ASSERT_TRUE(ContainersEqual(current.expected_, command_packet.data()));

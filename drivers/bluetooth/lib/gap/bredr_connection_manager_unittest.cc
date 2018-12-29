@@ -137,6 +137,16 @@ const auto kConnectionCompleteError = common::CreateStaticByteBuffer(
     0x00                        // encryption not enabled
 );
 
+const auto kConnectionCompleteCanceled = common::CreateStaticByteBuffer(
+    hci::kConnectionCompleteEventCode,
+    0x0B,                       // parameter_total_size (11 byte payload)
+    hci::StatusCode::kUnknownConnectionId, // status
+    0x00, 0x00,                 // connection_handle
+    TEST_DEV_ADDR_BYTES_LE,     // peer address
+    0x01,                       // link_type (ACL)
+    0x00                        // encryption not enabled
+);
+
 const auto kCreateConnection = common::CreateStaticByteBuffer(
     LowerBits(hci::kCreateConnection),
     UpperBits(hci::kCreateConnection), 
@@ -155,6 +165,15 @@ const auto kCreateConnectionRsp = COMMAND_STATUS_RSP(
 
 const auto kCreateConnectionRspError = COMMAND_STATUS_RSP(
     hci::kCreateConnection, hci::StatusCode::kConnectionFailedToBeEstablished);
+
+const auto kCreateConnectionCancel = common::CreateStaticByteBuffer(
+    LowerBits(hci::kCreateConnectionCancel),
+    UpperBits(hci::kCreateConnectionCancel), 
+    0x06,                    // parameter_total_size (6 bytes)
+    TEST_DEV_ADDR_BYTES_LE   // peer address
+);
+
+const auto kCreateConnectionCancelRsp = COMMAND_COMPLETE_RSP(hci::kCreateConnectionCancel);
 
 const auto kRemoteNameRequest = common::CreateStaticByteBuffer(
     LowerBits(hci::kRemoteNameRequest), UpperBits(hci::kRemoteNameRequest),
@@ -756,7 +775,6 @@ TEST_F(GAP_BrEdrConnectionManagerTest, ConnectedDeviceTimeout) {
 }
 
 // TODO(nickpollard) - add tests:
-// Failure (complete reports failure)
 // Timeout
 // Don't keep Ref
 // Multiple devices/requests
@@ -856,10 +874,34 @@ TEST_F(GAP_BrEdrConnectionManagerTest, ConnectSingleDeviceFailure) {
   EXPECT_TRUE(status.is_protocol_error());
   EXPECT_TRUE(StatusEqual(hci::StatusCode::kConnectionFailedToBeEstablished,
             status.protocol_error()));
-  //EXPECT_EQ(hci::StatusCode::kConnectionFailedToBeEstablished,
-  //          status.protocol_error());
   ExpectNotConnected(dev);
 }
+
+TEST_F(GAP_BrEdrConnectionManagerTest, ConnectSingleDeviceTimeout) {
+  auto* dev = device_cache()->NewDevice(kTestDevAddr, true);
+
+  test_device()->QueueCommandTransaction(
+      CommandTransaction(kCreateConnection, {&kCreateConnectionRsp}));
+  test_device()->QueueCommandTransaction(
+      CommandTransaction(kCreateConnectionCancel, {&kCreateConnectionCancelRsp, &kConnectionCompleteCanceled}));
+
+  hci::Status status;
+  auto callback = [&status](auto cb_status, auto conn_ref) {
+    EXPECT_FALSE(conn_ref);
+    status = cb_status;
+  };
+
+  EXPECT_TRUE(connmgr()->Connect(dev->identifier(), callback));
+  ASSERT_TRUE(dev->bredr());
+  ExpectInitializing(dev);
+  RunLoopFor(zx::msec(kBrEdrCreateConnectionTimeoutMs));
+  RunLoopFor(zx::msec(kBrEdrCreateConnectionTimeoutMs));
+  EXPECT_FALSE(status);
+  EXPECT_EQ(common::HostError::kTimedOut, status.error()) << status.ToString();
+  ExpectNotConnected(dev);
+}
+
+
 
 // Successful connection to single device
 TEST_F(GAP_BrEdrConnectionManagerTest, ConnectSingleDevice) {

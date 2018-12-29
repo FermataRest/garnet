@@ -37,15 +37,9 @@ class BrEdrConnection {
     BrEdrConnection(const std::string& id,
                     std::unique_ptr<hci::Connection> link)
     : id_(id),
-      link_(std::move(link)) {
-      printf("Constructing BrEdrConnection.\n");
-      }
+      link_(std::move(link)) {}
     BrEdrConnection() = delete;
-    //~BrEdrConnection() = default;
-    ~BrEdrConnection() {
-      if (link_)
-        printf("Destructing BrEdrConnection.\n");
-    }
+    ~BrEdrConnection() = default;
 
     BrEdrConnection(BrEdrConnection&&) = default;
     BrEdrConnection& operator=(BrEdrConnection&&) = default;
