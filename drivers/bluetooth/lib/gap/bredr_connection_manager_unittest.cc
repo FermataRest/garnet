@@ -775,7 +775,6 @@ TEST_F(GAP_BrEdrConnectionManagerTest, ConnectedDeviceTimeout) {
 }
 
 // TODO(nickpollard) - add tests:
-// Timeout
 // Don't keep Ref
 // Multiple devices/requests
 
@@ -934,6 +933,77 @@ TEST_F(GAP_BrEdrConnectionManagerTest, ConnectSingleDevice) {
   ExpectConnection(dev, conn_ref);
   ExpectConnected(dev);
 }
+
+TEST_F(GAP_BrEdrConnectionManagerTest, DeleteRefInClosedCallback) {
+  auto* dev = device_cache()->NewDevice(kTestDevAddr, true);
+
+  BrEdrConnection::Ref conn_ref;
+
+  int closed_count = 0;
+  auto closed_cb = [&] {
+    closed_count++;
+    conn_ref = nullptr;
+  };
+
+  auto success_cb = [&conn_ref, &closed_cb, this](auto status,
+                                                  auto cb_conn_ref) {
+    EXPECT_TRUE(status);
+    ASSERT_TRUE(cb_conn_ref);
+    conn_ref = std::move(cb_conn_ref);
+    conn_ref->set_closed_callback(std::move(closed_cb));
+  };
+
+  ASSERT_TRUE(connmgr()->Connect(dev->identifier(), success_cb));
+  RunLoopUntilIdle();
+
+  ASSERT_TRUE(conn_ref);
+  ASSERT_TRUE(conn_ref->Active());
+
+  // This will trigger the closed callback.
+  // TODO(nickpollard)
+  //EXPECT_TRUE(connmgr()->Disconnect(dev->identifier()));
+  RunLoopUntilIdle();
+
+  //EXPECT_EQ(1, closed_count);
+  //EXPECT_TRUE(connected_devices().empty());
+  //EXPECT_FALSE(conn_ref);
+}
+
+/*
+TEST_F(GAP_BrEdrConnectionManagerTest, ReleaseRef) {
+  auto* dev = device_cache()->NewDevice(kTestDevAddr, true);
+
+  // Initialize as error to verify that |callback| assigns success.
+  hci::Status status(common::HostError::kFailed);
+  LowEnergyConnectionRefPtr conn_ref;
+  auto callback = [&status, &conn_ref](auto cb_status, auto cb_conn_ref) {
+    EXPECT_TRUE(cb_conn_ref);
+    status = cb_status;
+    conn_ref = std::move(cb_conn_ref);
+    EXPECT_TRUE(conn_ref->active());
+  };
+
+  EXPECT_TRUE(connected_devices().empty());
+  EXPECT_TRUE(connmgr()->Connect(dev->identifier(), callback));
+
+  RunLoopUntilIdle();
+
+  EXPECT_TRUE(status);
+  EXPECT_EQ(1u, connected_devices().size());
+  ASSERT_TRUE(dev->le());
+  EXPECT_EQ(RemoteDevice::ConnectionState::kConnected,
+            dev->le()->connection_state());
+
+  ASSERT_TRUE(conn_ref);
+  conn_ref = nullptr;
+
+  RunLoopUntilIdle();
+
+  EXPECT_TRUE(connected_devices().empty());
+  EXPECT_EQ(RemoteDevice::ConnectionState::kNotConnected,
+            dev->le()->connection_state());
+}
+*/
 
 #undef COMMAND_COMPLETE_RSP
 #undef COMMAND_STATUS_RSP
