@@ -45,7 +45,7 @@ async fn handler<H: Host>(mut d: ActorHandle<HostDispatcherMsg<H>>, event: Contr
         ControlRequest::RequestDiscovery { discovery, .. } => {
             if discovery {
                 // TODO d.send(HostDispatcherMsg::StartDiscovery());
-                d.send(HostDispatcherMsg::StopDiscovery);
+                d.send(HostDispatcherMsg::StartDiscovery);
             } else {
                 d.send(HostDispatcherMsg::StopDiscovery);
             }

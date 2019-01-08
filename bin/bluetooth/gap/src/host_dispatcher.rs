@@ -42,9 +42,9 @@ pub struct HostDispatcher<H: Host> {
     hosts: HashMap<HostId, H>,
 
     /// Currently 'active' host
-    active_host: Option<H>,
+    active_host: Option<HostId>,
 
-    // Discovery
+    /// Discovery
     discovery:          DiscoveryState,
     discovery_clients:  Vec<DiscoveryClient>,
 
@@ -117,12 +117,14 @@ impl<H: Host> HostDispatcher<H> {
     fn enable_discovery(&mut self) {
         // TODO - this should probably fail if *all* hosts fail to start_discovery
         // as long as one succeeds, report success
-        for (_,host) in self.hosts.iter_mut() { host.start_discovery(); }
+        // TODO - use the result
+        for (_,host) in self.hosts.iter_mut() { let _r = host.start_discovery(); }
         self.discovery = Discovering;
     }
 
     fn disable_discovery(&mut self) {
-        for (_,host) in self.hosts.iter_mut() { host.stop_discovery(); }
+        // TODO - use the result
+        for (_,host) in self.hosts.iter_mut() { let _r = host.stop_discovery(); }
         self.discovery = NotDiscovering;
     }
 
@@ -136,7 +138,7 @@ impl<H: Host> HostDispatcher<H> {
 
 impl HostDispatcher<FidlHost> {
     /// Adds an adapter to the host dispatcher. Called by the watch_hosts device watcher
-    pub async fn add_adapter(hd: HostDispatcher<FidlHost>, host: FidlHost) -> Result<(), Error> {
+    pub async fn add_adapter(_hd: HostDispatcher<FidlHost>, host: FidlHost) -> Result<(), Error> {
         fx_log_info!("Adding Host Device: {:?}", host.path());
         //let info = host.get_info();
         // TODO

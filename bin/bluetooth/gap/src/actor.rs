@@ -1,4 +1,3 @@
-#![feature(async_await, await_macro, futures_api, pin, arbitrary_self_types)]
 use failure::Error;
 use failure::err_msg;
 use futures::channel::mpsc;
@@ -10,6 +9,7 @@ use std::sync::Arc;
 use parking_lot::RwLock;
 use fuchsia_async as fasync;
 
+/// A trait for types that are actors who can receive and respond to messages of type `Message`
 pub trait Actor {
     type Message: Send + Sync;
 
@@ -26,6 +26,8 @@ pub trait Actor {
     // fn update(&mut self, msg: Message, system: System) -> Result<(),Error>;
 }
 
+/// Context required to run an Actors `update()` fn, including access to the Actor System for
+/// spawning new actors, and a reference to the inbox for the actor
 pub struct ActorContext<A: Actor + ?Sized> {
     system: System,
     handle: ActorHandle<A::Message>,
@@ -81,8 +83,7 @@ impl<A: Actor> ActorProc for ActorCell<A> {
    * which should become a task per actor in the executor
    * The system can just for-each each actor and then join the futures
    * But what about dynamic spawning?
-    * With a handle to the system, actors can spawn more actors
-    * 
+     * With a handle to the system, actors can spawn more actors
 
    */
 
@@ -92,6 +93,7 @@ pub struct System {
 }
 
 impl System {
+    /// Spawn an Actor of type A, returning a handle to its inbox
     pub fn spawn<A: Actor + 'static>(&mut self, actor: A) -> ActorHandle<A::Message> {
         let (sender, inbox) = mpsc::unbounded::<A::Message>();
         let cx = ActorContext{ system: self.clone(), handle: ActorHandle{ channel: sender.clone() }};
@@ -100,15 +102,20 @@ impl System {
         ActorHandle{ channel: sender }
     }
 
+    /// Run the system using the given Executor. This allows the System to spawn further tasks onto
+    /// the executor during execution
+    // TODO - abstract using a trait for the Executor?
     pub fn run(self, executor: fasync::Executor) -> Result<(),Error> {
         self.inner.write().run(executor)
     }
 
+    /// Create a new System
     pub fn new() -> System {
         System { inner: Arc::new(RwLock::new(SystemInner::new())) }
     }
 }
 
+/// Inner implementation details of the Actor System
 struct SystemInner {
     actors: Vec<ActorStream>,
     executor: Option<fasync::Executor>
@@ -145,6 +152,27 @@ impl SystemInner {
     }
 }
 
+/// A mailbox that can receive messages of type `Msg`
+pub struct ActorHandle<Msg> {
+    channel: mpsc::UnboundedSender<Msg>
+}
+
+impl<Msg: Send + Sync> ActorHandle<Msg> {
+    pub fn send(&mut self, message: Msg) {
+        // TODO - use this result
+        let _result = self.channel.unbounded_send(message);
+    }
+}
+
+impl<Msg> Clone for ActorHandle<Msg> {
+    fn clone(&self) -> ActorHandle<Msg> {
+        ActorHandle{ channel: self.channel.clone() }
+    }
+}
+
+
+/// Test
+
 /*
 fn main() {
     println!("Hello, world!");
@@ -167,29 +195,4 @@ impl Actor for Hello {
     }
 }
 
-/*
-struct Executor {
-}
-
-impl Executor {
-    fn run_until_stalled(&self) {}
-}
-*/
-
-/// A mailbox that can receive messages of type `Msg`
-pub struct ActorHandle<Msg> {
-    channel: mpsc::UnboundedSender<Msg>
-}
-
-impl<Msg: Send + Sync> ActorHandle<Msg> {
-    pub fn send(&mut self, message: Msg) {
-        self.channel.unbounded_send(message);
-    }
-}
-
-impl<Msg> Clone for ActorHandle<Msg> {
-    fn clone(&self) -> ActorHandle<Msg> {
-        ActorHandle{ channel: self.channel.clone() }
-    }
-}
 
