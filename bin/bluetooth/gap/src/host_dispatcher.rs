@@ -1,5 +1,4 @@
-//use fuchsia_async::{self as fasync, TimeoutExt};
-// Copyright 2018 The Fuchsia Authors. All rights reserved.
+// Copyright 2019 The Fuchsia Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
@@ -9,7 +8,7 @@ use fidl_fuchsia_bluetooth_host::HostEvent;
 //use failure::Error;
 //use fuchsia_async::{self as fasync, TimeoutExt};
 //use fuchsia_syslog::{fx_log, fx_log_err, fx_log_info, fx_log_warn};
-use fuchsia_syslog::fx_log_info;
+use fuchsia_syslog::{fx_log_info, fx_log_warn};
 //use fuchsia_vfs_watcher as vfs_watcher;
 //use fuchsia_vfs_watcher::{WatchEvent, WatchMessage};
 //use fuchsia_zircon as zx;
@@ -17,19 +16,20 @@ use fuchsia_syslog::fx_log_info;
 //use futures::TryStreamExt;
 //use futures::{task::{LocalWaker, Waker}, Future, Poll, TryFutureExt};
 //use parking_lot::RwLock;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 //use std::marker::Unpin;
 //use std::sync::{Arc, Weak};
 //use futures::channel::mpsc;
+use uuid::Uuid;
 
 use crate::actor::{Actor, ActorHandle, ActorContext};
 use crate::adapters::AdapterEvent;
 use crate::adapters::AdapterEvent::*;
-//use crate::host::*;
 use crate::host::{Host, FidlHost};
 use crate::types::bt;
 use crate::types::*;
 use crate::types::DiscoveryState::*;
+use crate::discovery::*;
 
 /// --- THE NEW BT-GAP ---
 
@@ -46,29 +46,11 @@ pub struct HostDispatcher<H: Host> {
 
     /// Discovery
     discovery:          DiscoveryState,
-    discovery_clients:  Vec<DiscoveryClient>,
+    discovery_sessions: HashSet<Uuid>,
 
     //waiting_for_discovery: Vec<Oneshot::Sender<Result<()>>>
 
     //subscribers: Vec<Listener>;
-}
-
-//pub struct HostDispatcherHandle {
-    //channel: mpsc::unbounded::Sender<HostDispatcherMsg>
-//}
-
-pub struct DiscoveryClient {}
-//pub struct HostDispatcherHandle {}
-
-/// A token returned to someone who has requested discovery
-pub struct DiscoverySession<H: Host> {
-    dispatcher: ActorHandle<HostDispatcherMsg<H>>
-}
-
-impl<H: Host> Drop for DiscoverySession<H> {
-    fn drop(&mut self) {
-        self.dispatcher.send(HostDispatcherMsg::StopDiscovery);
-    }
 }
 
 impl<H: Host> HostDispatcher<H> {
@@ -77,11 +59,11 @@ impl<H: Host> HostDispatcher<H> {
             hosts: HashMap::new(),
             active_host: None,
             discovery: NotDiscovering,
-            discovery_clients: vec![],
+            discovery_sessions: HashSet::new(),
         }
     }
 
-    fn handle(&self) -> ActorHandle<HostDispatcherMsg<H>> {
+    fn handle(&self) -> ActorHandle<HostDispatcherMsg> {
         unreachable!()
     }
 
@@ -93,18 +75,14 @@ impl<H: Host> HostDispatcher<H> {
         //panic!("NYI");
     //}
 
-    // TODO - what should this type signature be
-    //   pub fn start_discovery(&mut self) -> bt::Result<DiscoverySession> {
-    //
-    // We don't necessarily want to just be async, as we might not want to close
-    // over the host dispatcher - instead send messages?
-    //
+    // TODO
     // We could just wait for a DiscoveryStarted message
     // What does the control fidl service method looks like?
     // They need to wait for a response - perhaps register a listener?
-    pub fn start_discovery(&mut self) -> bt::Result<DiscoverySession<H>> {
+    pub fn start_discovery(&mut self, handle: ActorHandle<HostDispatcherMsg>) -> bt::Result<DiscoverySession> {
         if !self.hosts.is_empty() {
-            let session = DiscoverySession { dispatcher: self.handle() }; // TODO - need access to our sender!
+            let session = DiscoverySession::new( handle );
+            self.discovery_sessions.insert( session.session_id );
             if self.discovery == NotDiscovering {
                 self.enable_discovery()
             }
@@ -128,60 +106,77 @@ impl<H: Host> HostDispatcher<H> {
         self.discovery = NotDiscovering;
     }
 
-    pub fn stop_discovery(&mut self) {
-        //assert!( self.discovery == Discovering || !self.discovery_clients.contains(client) );
+    fn stop_discovery(&mut self, session_id: Uuid) {
+        let existed = self.discovery_sessions.remove(&session_id);
+        if !existed {
+            fx_log_warn!("Tried to close a non-existent discovery session")
+        }
+        if self.discovery == Discovering && self.discovery_sessions.is_empty() {
+            self.disable_discovery()
+        }
+    }
 
-        //self.discovery_clients -= client;
-        if self.discovery_clients.is_empty() { self.disable_discovery() }
+    fn activate_host(&mut self, id: HostId) -> Result<(), ()> {
+        if self.active_host == Some(id) {
+            // It's already active; no-op
+            return Ok(())
+        }
+        if let Some(host) = self.hosts.get(&id) {
+            // Activate `id`
+            self.active_host = Some(id);
+            // TODO - enable activated state
+            //
+            // // Initialize bt-gap as this host's pairing delegate.
+            // start_pairing_delegate(self.clone(), host.clone())?;
+            // // TODO(NET-1445): Only the active host should be made connectable and scanning in the background.
+            // await!(host.set_connectable(true)).map_err(|_| err_msg("failed to set connectable"))?;
+            // host.enable_background_scan(true).map_err(|_| err_msg("failed to enable background scan"))?;
+            Ok(())
+        } else {
+            fx_log_warn!("Cannot activate host {}, it does not exist", id);
+            Err(())
+        }
     }
 }
 
 impl HostDispatcher<FidlHost> {
     /// Adds an adapter to the host dispatcher. Called by the watch_hosts device watcher
-    pub async fn add_adapter(_hd: HostDispatcher<FidlHost>, host: FidlHost) -> Result<(), Error> {
+    pub async fn add_adapter(&mut self, host: FidlHost) -> Result<(), Error> {
         fx_log_info!("Adding Host Device: {:?}", host.path());
-        //let info = host.get_info();
+        let info = host.get_info();
         // TODO
         //await!(try_restore_bonds(host.clone(), self.clone(), &info.address.clone()))?;
 
-        //hd.adapters.push(info.identifier, host);
+        self.hosts.insert(info.identifier.into(), host);
 
         // Start listening to Host interface events.
         //fasync::spawn(host::run(self.clone(), host.clone()).map(|_| ()));
 
         Ok(())
     }
-
-    //fn activate_host(host) {
-    //    // Initialize bt-gap as this host's pairing delegate.
-    //    start_pairing_delegate(self.clone(), host.clone())?;
-    //    // TODO(NET-1445): Only the active host should be made connectable and scanning in the background.
-    //    await!(host.read().set_connectable(true)).map_err(|_| err_msg("failed to set connectable"))?;
-    //    host.read().enable_background_scan(true).map_err(|_| err_msg("failed to enable background scan"))?;
-    //}
 }
 
 
 
-pub enum HostDispatcherMsg<H: Host> {
-    StartDiscovery(ActorHandle<bt::Result<DiscoverySession<H>>>),
-    StopDiscovery,
+pub enum HostDispatcherMsg {
+    StartDiscovery(ActorHandle<bt::Result<DiscoverySession>>),
+    StopDiscovery(Uuid),
     AdapterMsg(AdapterEvent),
     HostMsg(HostEvent),
     ControlMsg(ControlRequest),
 }
 
 impl<H: Host + Send + Sync> Actor for HostDispatcher<H> {
-    type Message = HostDispatcherMsg<H>;
+    type Message = HostDispatcherMsg;
 
     fn update(&mut self, msg: Self::Message, _cx: ActorContext<HostDispatcher<H>>) {
         match msg {
             HostDispatcherMsg::StartDiscovery(mut sender) => {
-                let session = self.start_discovery();
+                let session = self.start_discovery(_cx.handle);
                 let _todo = sender.send(session);
             }
-            HostDispatcherMsg::StopDiscovery => {
-                self.stop_discovery();
+            HostDispatcherMsg::StopDiscovery(session_id) => {
+                self.stop_discovery(session_id);
             }
             HostDispatcherMsg::HostMsg(_) => panic!("NYI"),
             HostDispatcherMsg::AdapterMsg(AdapterAdded(_)) => panic!("NYI"),
@@ -278,7 +273,7 @@ pub fn rm_adapter(&mut self, adapter: Adapter) {
     if hosts.empty() {
         // terminate discovery
         disable_discovery();
-        discovery_clients.notify(DiscoveryTerminated);
+        discovery_sessions.notify(DiscoveryTerminated);
     }
 }
 

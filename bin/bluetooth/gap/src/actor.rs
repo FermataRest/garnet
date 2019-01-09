@@ -29,8 +29,8 @@ pub trait Actor {
 /// Context required to run an Actors `update()` fn, including access to the Actor System for
 /// spawning new actors, and a reference to the inbox for the actor
 pub struct ActorContext<A: Actor + ?Sized> {
-    system: System,
-    handle: ActorHandle<A::Message>,
+    pub system: System,
+    pub handle: ActorHandle<A::Message>,
 }
 
 impl<A: Actor + ?Sized> Clone for ActorContext<A> {
@@ -156,6 +156,13 @@ impl SystemInner {
 pub struct ActorHandle<Msg> {
     channel: mpsc::UnboundedSender<Msg>
 }
+
+/*
+enum Handle<Msg> {
+    Raw(ActorHandle<Msg>),
+    Mapped(Fn(Msg) -> A, ActorHandle<A>)
+}
+    */
 
 impl<Msg: Send + Sync> ActorHandle<Msg> {
     pub fn send(&mut self, message: Msg) {

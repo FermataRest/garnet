@@ -1,3 +1,5 @@
+use std::fmt::Display;
+
 /// A Host Identifier
 #[derive(PartialEq,Eq,Hash)]
 pub struct HostId{
@@ -6,7 +8,13 @@ pub struct HostId{
 
 impl From<String> for HostId {
     fn from(uuid: String) -> HostId {
-        HostId{ uuid } 
+        HostId{ uuid }
+    }
+}
+
+impl Display for HostId {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        self.uuid.fmt(f)
     }
 }
 

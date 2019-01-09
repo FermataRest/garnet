@@ -20,6 +20,7 @@ use futures::stream::TryStreamExt;
 mod actor;
 mod adapters;
 mod control;
+mod discovery;
 mod host;
 mod host_dispatcher;
 mod types;
@@ -49,11 +50,11 @@ fn main() -> Result<(), Error> {
     system.run(executor)
 }
 
-fn run_control_service<H: Host + 'static>(hd: ActorHandle<HostDispatcherMsg<H>>, chan: fasync::Channel) {
+fn run_control_service(hd: ActorHandle<HostDispatcherMsg>, chan: fasync::Channel) {
     fasync::spawn({
-        let hd_ = hd.clone();
+        let dispatcher = hd.clone();
         async {
-            let r = await!(control_service(hd_, chan));
-            r.unwrap_or_else(|e| eprintln!("Failed to spawn {:?}", e))
+            await!(control_service(dispatcher, chan))
+              .unwrap_or_else(|e| eprintln!("Failed to spawn {:?}", e))
     }})
 }
