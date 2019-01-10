@@ -2,13 +2,12 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-use failure::Error;
+//use failure::Error;
 use fidl_fuchsia_bluetooth_control::ControlRequest;
 use fidl_fuchsia_bluetooth_host::HostEvent;
-//use failure::Error;
 //use fuchsia_async::{self as fasync, TimeoutExt};
 //use fuchsia_syslog::{fx_log, fx_log_err, fx_log_info, fx_log_warn};
-use fuchsia_syslog::{fx_log_info, fx_log_warn};
+use fuchsia_syslog::fx_log_warn;
 //use fuchsia_vfs_watcher as vfs_watcher;
 //use fuchsia_vfs_watcher::{WatchEvent, WatchMessage};
 //use fuchsia_zircon as zx;
@@ -17,15 +16,16 @@ use fuchsia_syslog::{fx_log_info, fx_log_warn};
 //use futures::{task::{LocalWaker, Waker}, Future, Poll, TryFutureExt};
 //use parking_lot::RwLock;
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 //use std::marker::Unpin;
 //use std::sync::{Arc, Weak};
 //use futures::channel::mpsc;
 use uuid::Uuid;
 
 use crate::actor::{Actor, ActorHandle, ActorContext};
-use crate::adapters::AdapterEvent;
+//use crate::adapters::AdapterEvent;
 use crate::adapters::AdapterEvent::*;
-use crate::host::{Host, FidlHost};
+use crate::host::{Host};
 use crate::types::bt;
 use crate::types::*;
 use crate::types::DiscoveryState::*;
@@ -48,9 +48,8 @@ pub struct HostDispatcher<H: Host> {
     discovery:          DiscoveryState,
     discovery_sessions: HashSet<Uuid>,
 
+    // TODO - how do we respond to ControlSession?
     //waiting_for_discovery: Vec<Oneshot::Sender<Result<()>>>
-
-    //subscribers: Vec<Listener>;
 }
 
 impl<H: Host> HostDispatcher<H> {
@@ -63,23 +62,19 @@ impl<H: Host> HostDispatcher<H> {
         }
     }
 
-    fn handle(&self) -> ActorHandle<HostDispatcherMsg> {
-        unreachable!()
-    }
-
     fn add_host(&mut self, id: HostId, host: H) {
         self.hosts.insert(id, host);
     }
 
-    //fn rm_host(&mut self, id: HostId, host: H) {
-        //panic!("NYI");
-    //}
+    fn rm_host(&mut self, _path: &Path) {
+        panic!("NYI");
+    }
 
     // TODO
     // We could just wait for a DiscoveryStarted message
     // What does the control fidl service method looks like?
     // They need to wait for a response - perhaps register a listener?
-    pub fn start_discovery(&mut self, handle: ActorHandle<HostDispatcherMsg>) -> bt::Result<DiscoverySession> {
+    pub fn start_discovery(&mut self, handle: ActorHandle<HostDispatcherMsg<H>>) -> bt::Result<DiscoverySession> {
         if !self.hosts.is_empty() {
             let session = DiscoverySession::new( handle.contramap(|CloseDiscoverySession{ session_id }| { HostDispatcherMsg::StopDiscovery(session_id) } ));
             self.discovery_sessions.insert( session.session_id );
@@ -139,6 +134,7 @@ impl<H: Host> HostDispatcher<H> {
     }
 }
 
+/*
 impl HostDispatcher<FidlHost> {
     /// Adds an adapter to the host dispatcher. Called by the watch_hosts device watcher
     pub async fn add_adapter(&mut self, host: FidlHost) -> Result<(), Error> {
@@ -155,19 +151,19 @@ impl HostDispatcher<FidlHost> {
         Ok(())
     }
 }
+*/
 
-
-
-pub enum HostDispatcherMsg {
+pub enum HostDispatcherMsg<H> {
     StartDiscovery(ActorHandle<bt::Result<DiscoverySession>>),
     StopDiscovery(Uuid),
-    AdapterMsg(AdapterEvent),
+    AdapterAdded(HostId, H),
+    AdapterRemoved(PathBuf),
     HostMsg(HostEvent),
     ControlMsg(ControlRequest),
 }
 
 impl<H: Host + Send + Sync> Actor for HostDispatcher<H> {
-    type Message = HostDispatcherMsg;
+    type Message = HostDispatcherMsg<H>;
 
     fn update(&mut self, msg: Self::Message, _cx: ActorContext<HostDispatcher<H>>) {
         match msg {
@@ -179,8 +175,8 @@ impl<H: Host + Send + Sync> Actor for HostDispatcher<H> {
                 self.stop_discovery(session_id);
             }
             HostDispatcherMsg::HostMsg(_) => panic!("NYI"),
-            HostDispatcherMsg::AdapterMsg(AdapterAdded(_)) => panic!("NYI"),
-            HostDispatcherMsg::AdapterMsg(AdapterRemoved(_)) => panic!("NYI"),
+            HostDispatcherMsg::AdapterAdded(id, host) => self.add_host(id, host),
+            HostDispatcherMsg::AdapterRemoved(path) => self.rm_host(&path),
             HostDispatcherMsg::ControlMsg(ControlRequest::RequestDiscovery{ .. }) => panic!("NYI"),
             HostDispatcherMsg::ControlMsg(_) => panic!("NYI"),
         }

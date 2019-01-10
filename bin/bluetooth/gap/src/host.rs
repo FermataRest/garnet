@@ -32,8 +32,7 @@ pub trait Discovery {
 }
 
 /// A type that represents the BT Host subsystem
-pub trait Host : Discovery {}
-
+pub trait Host : Discovery + Send + Sync + 'static {}
 
 /// Type representing a BT Adapter with a loaded Host Device Driver
 pub struct FidlHost {
@@ -91,7 +90,7 @@ fn fidl_err_to_bt(_err: fidl::Error) -> bt::Error {
 impl Host for FidlHost {}
 
 #[cfg(test)]
-mod Fake {
+mod fake {
     /// A Fake Host for unit testing
     pub struct Host {}
 
@@ -101,7 +100,7 @@ mod Fake {
 }
 
 #[cfg(test)]
-impl Discovery for Fake::Host {
+impl Discovery for fake::Host {
     fn start_discovery(&mut self) -> Receiver<bt::Result<()>> {
         let (sender,receiver) = oneshot::channel::<bt::Result<()>>();
         let _ = sender.send(Ok(()));
@@ -115,7 +114,7 @@ impl Discovery for Fake::Host {
 }
 
 #[cfg(test)]
-impl Host for Fake::Host { }
+impl Host for fake::Host { }
 
 
 

@@ -8,6 +8,7 @@
     await_macro,
     async_await
 )]
+#![allow(unused_imports, dead_code)]
 
 use fidl_fuchsia_bluetooth_control::ControlMarker;
 use fidl::endpoints::ServiceMarker;
@@ -29,17 +30,21 @@ use crate::host_dispatcher::*;
 use crate::host::*;
 use crate::actor::{ActorHandle, System};
 use crate::adapters::watch_hosts;
+use crate::adapters::*;
 use crate::control::control_service;
 
 fn main() -> Result<(), Error> {
     let executor = fasync::Executor::new().context("Error creating executor")?;
     let mut system = System::new();
     let dispatcher = system.spawn(HostDispatcher::<FidlHost>::new());
-    let mut d = dispatcher.clone();
+    let d = dispatcher.clone();
+    watch_for_hosts(d);
+    /*
     fasync::spawn(watch_hosts().try_for_each(move |msg| {
         d.send(HostDispatcherMsg::AdapterMsg(msg));
         async { Ok(()) }
     }).map(|_| ()));
+    */
 
     let d_ = dispatcher.clone();
     let _server =
@@ -50,11 +55,33 @@ fn main() -> Result<(), Error> {
     system.run(executor)
 }
 
-fn run_control_service(hd: ActorHandle<HostDispatcherMsg>, chan: fasync::Channel) {
+fn run_control_service<H: Host>(hd: ActorHandle<HostDispatcherMsg<H>>, chan: fasync::Channel) {
     fasync::spawn({
         let dispatcher = hd.clone();
         async {
             await!(control_service(dispatcher, chan))
               .unwrap_or_else(|e| eprintln!("Failed to spawn {:?}", e))
     }})
+}
+
+fn watch_for_hosts(handle: ActorHandle<HostDispatcherMsg<FidlHost>>) {
+    fasync::spawn(
+        watch_hosts().try_for_each(
+            move |event| send_host_to_dispatcher(handle.clone(), event)
+        ).map(|_| ())
+    );
+}
+
+async fn send_host_to_dispatcher<E>(mut handle: ActorHandle<HostDispatcherMsg<FidlHost>>, event: AdapterEvent) -> Result<(),E> {
+    match event {
+        AdapterEvent::AdapterAdded(path) => {
+            let host = await!(open_host_fidl(path));
+            if let Ok(host) = host {
+                handle.send(HostDispatcherMsg::AdapterAdded(host.get_info().identifier.into(), host));
+            }
+        }
+        AdapterEvent::AdapterRemoved(path) =>
+            handle.send(HostDispatcherMsg::AdapterRemoved(path)),
+    }
+    Ok(())
 }
