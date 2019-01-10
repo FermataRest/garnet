@@ -67,9 +67,9 @@ impl<H: Host> HostDispatcher<H> {
         unreachable!()
     }
 
-    //fn add_host(&mut self, id: HostId, host: AdapterInfo) {
-        //panic!("NYI");
-    //}
+    fn add_host(&mut self, id: HostId, host: H) {
+        self.hosts.insert(id, host);
+    }
 
     //fn rm_host(&mut self, id: HostId, host: H) {
         //panic!("NYI");
@@ -81,7 +81,7 @@ impl<H: Host> HostDispatcher<H> {
     // They need to wait for a response - perhaps register a listener?
     pub fn start_discovery(&mut self, handle: ActorHandle<HostDispatcherMsg>) -> bt::Result<DiscoverySession> {
         if !self.hosts.is_empty() {
-            let session = DiscoverySession::new( handle );
+            let session = DiscoverySession::new( handle.contramap(|CloseDiscoverySession{ session_id }| { HostDispatcherMsg::StopDiscovery(session_id) } ));
             self.discovery_sessions.insert( session.session_id );
             if self.discovery == NotDiscovering {
                 self.enable_discovery()
@@ -117,11 +117,11 @@ impl<H: Host> HostDispatcher<H> {
     }
 
     fn activate_host(&mut self, id: HostId) -> Result<(), ()> {
-        if self.active_host == Some(id) {
+        if self.active_host.as_ref() == Some(&id) {
             // It's already active; no-op
             return Ok(())
         }
-        if let Some(host) = self.hosts.get(&id) {
+        if let Some(_host) = self.hosts.get(&id) {
             // Activate `id`
             self.active_host = Some(id);
             // TODO - enable activated state
@@ -147,7 +147,7 @@ impl HostDispatcher<FidlHost> {
         // TODO
         //await!(try_restore_bonds(host.clone(), self.clone(), &info.address.clone()))?;
 
-        self.hosts.insert(info.identifier.into(), host);
+        self.add_host(info.identifier.into(), host);
 
         // Start listening to Host interface events.
         //fasync::spawn(host::run(self.clone(), host.clone()).map(|_| ()));

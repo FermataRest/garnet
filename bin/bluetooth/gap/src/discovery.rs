@@ -27,5 +27,5 @@ impl Drop for DiscoverySession {
 
 // Message sent to instruct Dispatcher to stop discovery
 pub struct CloseDiscoverySession {
-    session_id: Uuid
+    pub session_id: Uuid
 }

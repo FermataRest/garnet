@@ -38,7 +38,7 @@ pub async fn control_service(d: ActorHandle<HostDispatcherMsg>, chan: fasync::Ch
     Ok(())
 }
 
-async fn handler(session: &mut ControlSession, mut d: ActorHandle<HostDispatcherMsg>, event: ControlRequest) -> fidl::Result<()> {
+async fn handler(session: &mut ControlSession, mut _d: ActorHandle<HostDispatcherMsg>, event: ControlRequest) -> fidl::Result<()> {
     match event {
         ControlRequest::RequestDiscovery { discovery, .. } => {
             if discovery {

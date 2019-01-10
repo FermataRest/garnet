@@ -96,10 +96,10 @@ impl System {
     /// Spawn an Actor of type A, returning a handle to its inbox
     pub fn spawn<A: Actor + 'static>(&mut self, actor: A) -> ActorHandle<A::Message> {
         let (sender, inbox) = mpsc::unbounded::<A::Message>();
-        let cx = ActorContext{ system: self.clone(), handle: ActorHandle{ channel: sender.clone() }};
+        let cx = ActorContext{ system: self.clone(), handle: ActorHandle::Channel(sender.clone())};
         let dyn_actor: Box<dyn ActorProc> = Box::new(ActorCell{ actor, inbox, cx });
         self.inner.write().spawn(dyn_actor);
-        ActorHandle{ channel: sender }
+        ActorHandle::Channel(sender)
     }
 
     /// Run the system using the given Executor. This allows the System to spawn further tasks onto
@@ -152,28 +152,62 @@ impl SystemInner {
     }
 }
 
+/*
 /// A mailbox that can receive messages of type `Msg`
 pub struct ActorHandle<Msg> {
     channel: mpsc::UnboundedSender<Msg>
 }
+*/
 
-/*
-enum Handle<Msg> {
-    Raw(ActorHandle<Msg>),
-    Mapped(Fn(Msg) -> A, ActorHandle<A>)
+/// A mailbox that can receive messages of type `Msg`
+pub enum ActorHandle<Msg> {
+    Channel(mpsc::UnboundedSender<Msg>),
+    Indirect(Arc<dyn IsHandle<Msg> + Send + Sync + 'static>)
 }
-    */
 
-impl<Msg: Send + Sync> ActorHandle<Msg> {
+pub trait IsHandle<Msg> {
+    fn send(&self, message: Msg);
+}
+
+impl<Msg: Send + Sync + 'static> ActorHandle<Msg> {
     pub fn send(&mut self, message: Msg) {
-        // TODO - use this result
-        let _result = self.channel.unbounded_send(message);
+        match self {
+            ActorHandle::Channel(chan) => {
+               // TODO - use this result
+                let _result = chan.unbounded_send(message);
+            },
+            ActorHandle::Indirect(handle) => handle.send(message),
+        }
     }
+
+    pub fn contramap<T,F>(&self, f: F) -> ActorHandle<T>
+        where F: Fn(T) -> Msg + Send + Sync + 'static,
+              T: Send + Sync + 'static {
+            ActorHandle::Indirect(Arc::new(MappedHandle{ handle: self.clone(), f }))
+        }
+}
+
+struct MappedHandle<T,F> {
+    handle: ActorHandle<T>,
+    f: F
+}
+
+impl<Msg,F,T> IsHandle<Msg> for MappedHandle<T,F>
+    where F: Fn(Msg) -> T,
+          Msg: Send + Sync + 'static,
+          T: Send + Sync + 'static {
+        fn send(&self, message: Msg) {
+            self.handle.clone().send((self.f)(message))
+        }
 }
 
 impl<Msg> Clone for ActorHandle<Msg> {
     fn clone(&self) -> ActorHandle<Msg> {
-        ActorHandle{ channel: self.channel.clone() }
+        match self {
+            ActorHandle::Channel(chan) => ActorHandle::Channel( chan.clone() ),
+            ActorHandle::Indirect(handle) => ActorHandle::Indirect( handle.clone() )
+        }
+
     }
 }
 
