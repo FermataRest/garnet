@@ -15,7 +15,7 @@ use {
     fdio::fdio_sys,
     fuchsia_async as fasync,
     futures::{
-        Future, Poll,
+        Stream, Poll,
         stream::{FuturesUnordered, StreamExt, StreamFuture},
         task::LocalWaker,
     },
@@ -40,6 +40,7 @@ use {
         ServiceList,
     },
     fuchsia_zircon::{self as zx, Peered, Signals},
+    pin_utils::{unsafe_pinned, unsafe_unpinned},
     std::{
         fs::File,
         marker::{PhantomData, Unpin},
@@ -228,241 +229,334 @@ pub mod server {
         fn zx_take_startup_handle(id: u32) -> zx::sys::zx_handle_t;
     }
 
-    /// An error indicating the startup handle on which the FIDL server
-    /// attempted to start was missing.
+    /// An error indicating the directory startup handle was already taken
     #[derive(Debug, Fail)]
     #[fail(display = "The startup handle on which the FIDL server attempted to start was missing.")]
     pub struct MissingStartupHandle;
 
-    /// `ServiceFactory` lazily creates instances of services.
+    /// Take the process PA_DIRECTORY_REQUEST channel.
     ///
-    /// Note that this trait is implemented by `FnMut` closures like `|| MyService { ... }`.
-    pub trait ServiceFactory: Send + 'static {
-        /// The path name of a service.
+    /// This function will fail if called multiple times in one process,
+    /// or if it is called from a process without a directory request channel.
+    pub fn take_directory_request_handle() -> Result<zx::Channel, MissingStartupHandle> {
+        take_startup_handle(HandleType::DirectoryRequest)
+            .map(zx::Channel::from)
+            .ok_or(MissingStartupHandle)
+    }
+
+    /// Create a service connect stream over which to provide services by
+    /// taking the directory request handle.
+    ///
+    /// This function will fail if called multiple times in one process,
+    /// or if it is called from a process without a directory request channel.
+    pub fn take_service_connect_stream() -> Result<ServiceConnectStream, Error> {
+        let async_chan = fasync::Channel::from_channel(take_directory_request_handle()?)?;
+        Ok(ServiceConnectStream::from_channel(async_chan))
+    }
+
+    /// An object that can connect service request (String, zx::Channel) pairs
+    /// to an appropriate service.
+    pub trait ServiceProvider {
+        /// Whether or not the given `ServiceProvider` can connect requests
+        /// to a service with the name `service_name`.
+        fn can_serve(&self, service_name: &str) -> bool;
+
+        /// Provide a service with the identifier `service_name` to `channel`.
         ///
-        /// Used by the `FdioServer` to know which service to connect incoming requests to.
-        fn service_name(&self) -> &str;
+        /// Callers must first ensure that this `ServiceProvider` can serve
+        /// requests with this `service_name` by calling `can_serve`.
+        fn serve(&mut self, service_name: String, channel: zx::Channel);
+    }
 
-        /// Create a new instance of the service on the provided `fasync::Channel`.
-        fn spawn_service(&mut self, channel: fasync::Channel);
+    /// A `ServiceProvider` implementation created with `service_provider_fn`.
+    pub struct ServiceProviderFn<F, Marker>(F, PhantomData<Marker>);
 
-        /// Create a new instance of the service on the provided `zx::Channel`.
-        fn spawn_service_zx_channel(&mut self, channel: zx::Channel) {
+    impl<F, Marker> ServiceProvider for ServiceProviderFn<F, Marker>
+    where
+        F: FnMut(Marker::RequestStream),
+        Marker: ServiceMarker,
+    {
+        fn can_serve(&self, service_name: &str) -> bool {
+            service_name == Marker::NAME
+        }
+
+        fn serve(&mut self, service_name: String, channel: zx::Channel) {
+            debug_assert!(service_name == Marker::NAME);
             match fasync::Channel::from_channel(channel) {
-                Ok(chan) => self.spawn_service(chan),
-                Err(e) => eprintln!("Unable to convert channel to async: {:?}", e),
+                Ok(chan) => (self.0)(Marker::RequestStream::from_channel(chan)),
+                Err(e) => eprintln!("Unable to create fasync::Channel: {:?}", e),
             }
         }
     }
 
-    impl<F> ServiceFactory for (&'static str, F)
-        where F: FnMut(fasync::Channel) + Send + 'static,
+    /// Create an implementation of `ServiceProviderFn` using a function or closure.
+    pub fn service_provider_fn<F, Marker>(f: F) -> ServiceProviderFn<F, Marker>
+    where
+        F: FnMut(Marker::RequestStream),
+        Marker: ServiceMarker,
     {
-        fn service_name(&self) -> &str {
-            self.0
-        }
+        ServiceProviderFn(f, PhantomData)
+    }
 
-        fn spawn_service(&mut self, channel: fasync::Channel) {
-            (self.1)(channel)
+    /// A combinator created by `add_service` which adds a service provider to handle
+    /// incoming requests from a service connect stream. Requests to the service provided
+    /// by `service_provider` will be filtered out of the stream and served using
+    /// the `service_provider`.
+    pub struct WithProvider<St, Sp> {
+        stream: St,
+        service_provider: Sp,
+    }
+
+    impl<St: Unpin, Sp> Unpin for WithProvider<St, Sp> {}
+
+    impl<St, Sp> WithProvider<St, Sp>
+    where
+        St: Stream<Item = (String, zx::Channel)>,
+        Sp: ServiceProvider,
+    {
+        // Safety: `WithProvider` can safely project pinning to `stream` because
+        // it implements `Unpin` iff `stream` implements `Unpin`.
+        // `service_provider` is not accessed in a pinned manner.
+        unsafe_pinned!(stream: St);
+        unsafe_unpinned!(service_provider: Sp);
+    }
+
+    impl<St, Sp> Stream for WithProvider<St, Sp>
+    where
+        St: Stream<Item = (String, zx::Channel)>,
+        Sp: ServiceProvider,
+    {
+        type Item = (String, zx::Channel);
+        fn poll_next(mut self: Pin<&mut Self>, lw: &LocalWaker) -> Poll<Option<Self::Item>> {
+            loop {
+                match self.as_mut().stream().poll_next(lw) {
+                    Poll::Ready(Some((name, chan))) => {
+                        let sp = self.as_mut().service_provider();
+                        if sp.can_serve(&*name) {
+                            sp.serve(name, chan);
+                        } else {
+                            return Poll::Ready(Some((name, chan)))
+                        }
+                    }
+                    x => return x,
+                }
+            }
         }
     }
 
-    /// `ServicesServer` is a server which manufactures service instances of
-    /// varying types on demand.
-    /// To run a `ServicesServer`, use `Server::new`.
-    pub struct ServicesServer {
-        services: Vec<Box<ServiceFactory>>,
-    }
-
-    impl ServicesServer {
-        /// Create a new `ServicesServer` which doesn't provide any services.
-        pub fn new() -> Self {
-            ServicesServer { services: vec![] }
-        }
-
-        /// Add a service to the `ServicesServer`.
-        pub fn add_service<S: ServiceFactory>(mut self, service_factory: S) -> Self {
-            self.services.push(Box::new(service_factory));
-            self
+    /// An extension trait for `Stream`s of `(String, zx::Channel)`
+    /// connection requests.
+    pub trait ServiceConnectStreamExt: Stream<Item = (String, zx::Channel)> + Sized {
+        /// Adds a service provider to handle the stream. Requests to the service provided
+        /// by `service_provider` will be filtered out of the stream and served using
+        /// `service_provider`.
+        fn add_service<Sp: ServiceProvider>(self, service_provider: Sp)
+            -> WithProvider<Self, Sp>
+        {
+            WithProvider {
+                stream: self,
+                service_provider,
+            }
         }
 
         /// Add a service that proxies requests to the current environment.
-        pub fn add_proxy_service<S: ServiceMarker>(self) -> Self {
-            struct Proxy<S>(PhantomData<S>);
-            impl<S: ServiceMarker> ServiceFactory for Proxy<S> {
-                fn service_name(&self) -> &str {
-                    S::NAME
-                }
-                fn spawn_service(&mut self, channel: fasync::Channel) {
-                    self.spawn_service_zx_channel(channel.into())
-                }
-                fn spawn_service_zx_channel(&mut self, channel: zx::Channel) {
-                    if let Err(e) = crate::client::connect_channel_to_service::<S>(channel) {
-                        eprintln!("failed to proxy request to {}: {:?}", S::NAME, e);
-                    }
-                }
-            }
-
-            self.add_service(Proxy::<S>(PhantomData))
+        fn add_proxy_service<S: ServiceMarker>(self) -> WithProvider<Self, ProxyService<S>> {
+            self.add_service(ProxyService(PhantomData))
         }
 
-        /// Add a service to the `ServicesServer` that will launch a component
-        /// upon request, proxying requests to the launched component.
-        pub fn add_component_proxy_service(
+        /// Add a service that proxies requests to a lazily-launched component.
+        ///
+        /// Note: the launched component will only live for as long as the resulting stream.
+        fn add_component_proxy_service<S: ServiceMarker>(
             self,
-            service_name: &'static str,
             component_url: String,
-            arguments: Option<Vec<String>>,
-        ) -> Self {
-            // Note: the launched app will live for the remaining lifetime of the
-            // closure, which will be exactly as long as the lifetime of the resulting
-            // `FdioServer`. When the `FdioServer` is dropped, the launched component
-            // will be terminated.
-            let mut launched_app = None;
-            let mut args = Some((component_url, arguments));
-            self.add_service((service_name, move |channel: fasync::Channel| {
-                let res = (|| {
-                    if let Some((component_url, arguments)) = args.take() {
-                        launched_app = Some(crate::client::launch(
-                            &crate::client::launcher()?,
-                            component_url,
-                            arguments,
-                        )?);
-                    }
-                    if let Some(app) = launched_app.as_ref() {
-                        app.pass_to_named_service(service_name, channel.into())?;
-                    }
-                    Ok::<(), Error>(())
-                })();
-                if let Err(e) = res {
-                    eprintln!("ServicesServer failed to launch component: {:?}", e);
-                }
-            }))
-        }
-
-        /// Start serving directory protocol service requests on a new channel.
-        pub fn start_on_channel(self, channel: zx::Channel) -> Result<FdioServer, Error> {
-            let channel = fasync::Channel::from_channel(channel)?;
-            channel
-                .as_ref()
-                .signal_peer(Signals::NONE, Signals::USER_0)
-                .unwrap_or_else(|e| {
-                    eprintln!("ServicesServer::start_on_channel signal_peer failed with {}", e);
-                });
-
-            let mut server = FdioServer {
-                connections: FuturesUnordered::new(),
-                factories: self.services,
-            };
-
-            server.serve_connection(channel);
-            Ok(server)
-        }
-
-        /// Start serving directory protocol service requests on the process
-        /// PA_DIRECTORY_REQUEST handle
-        pub fn start(self) -> Result<FdioServer, Error> {
-            let fdio_handle =
-                take_startup_handle(HandleType::DirectoryRequest)
-                    .ok_or(MissingStartupHandle)?;
-
-            self.start_on_channel(fdio_handle.into())
-        }
-
-        /// Start serving directory protocol service requests via a `ServiceList`.
-        /// The resulting `ServiceList` can be attached to a new environment in
-        /// order to provide child components with access to these services.
-        pub fn start_services_list(self) -> Result<(FdioServer, ServiceList), Error> {
-            let (chan1, chan2) = zx::Channel::create()?;
-
-            self.start_on_channel(chan1).map(|fdio_server| {
-                let names = fdio_server.factories
-                                .iter()
-                                .map(|x| x.service_name().to_owned())
-                                .collect();
-                (
-                    fdio_server,
-                    ServiceList {
-                        names,
-                        provider: None,
-                        host_directory: Some(chan2),
-                    },
-                )
+            args: Option<Vec<String>>,
+        ) -> WithProvider<Self, ComponentProxyService<S>> {
+            self.add_service(ComponentProxyService {
+                app_or_args: AppOrArgs::Args {
+                    component_url,
+                    args,
+                },
+                marker: PhantomData,
             })
         }
+    }
 
-        /// Starts a new component inside an environment that only has access to
-        /// the services provided through this `ServicesServer`.
-        ///
-        /// Note that the resulting `App` and `EnvironmentControllerProxy` must be kept
-        /// alive for the component to continue running. Once they are dropped, the
-        /// component will be destroyed.
-        pub fn launch_component_in_nested_environment(
-            self,
-            url: String,
-            arguments: Option<Vec<String>>,
-            environment_label: &str,
-        ) -> Result<(FdioServer, EnvironmentControllerProxy, crate::client::App), Error> {
-            let env = crate::client::connect_to_service::<EnvironmentMarker>()
-                .context("connecting to current environment")?;
-            let services_with_loader = self.add_proxy_service::<LoaderMarker>();
-            let (fdio_server, mut service_list) = services_with_loader.start_services_list()?;
+    impl<St> ServiceConnectStreamExt for St
+    where
+        St: Stream<Item = (String, zx::Channel)> + Sized
+    {}
 
-            let (new_env, new_env_server_end) = fidl::endpoints::create_proxy()?;
-            let (new_env_controller, new_env_controller_server_end) = fidl::endpoints::create_proxy()?;
-            env.create_nested_environment(
-                new_env_server_end,
-                Some(new_env_controller_server_end),
-                Some(environment_label),
-                Some(fidl::encoding::OutOfLine(&mut service_list)),
-                &mut EnvironmentOptions {
-                    inherit_parent_services: false,
-                    allow_parent_runners: false,
-                    kill_on_oom: false,
-                },
-            ).context("creating isolated environment")?;
+    /// A service which directly proxies requests to the outer environment.
+    pub struct ProxyService<S>(PhantomData<S>);
 
-            let (launcher_proxy, launcher_server_end) = fidl::endpoints::create_proxy()?;
-            new_env.get_launcher(launcher_server_end)
-                .context("getting nested environment launcher")?;
+    impl<S: ServiceMarker> ServiceProvider for ProxyService<S> {
+        fn can_serve(&self, service_name: &str) -> bool {
+            service_name == S::NAME
+        }
 
-            let app = crate::client::launch(&launcher_proxy, url, arguments)?;
-            Ok((fdio_server, new_env_controller, app))
+        fn serve(&mut self, service_name: String, chan: zx::Channel) {
+            debug_assert!(service_name == S::NAME);
+            if let Err(e) = crate::client::connect_channel_to_service::<S>(chan) {
+                eprintln!("failed to proxy requests to {}: {:?}", S::NAME, e);
+            }
         }
     }
 
-    /// `FdioServer` is a very basic vfs directory server that only responds to
-    /// OPEN and CLONE messages. OPEN always connects the client channel to a
-    /// newly spawned fidl service produced by the factory F.
+    enum AppOrArgs {
+        Args {
+            component_url: String,
+            args: Option<Vec<String>>,
+        },
+        App(crate::client::App),
+        FailedLaunch,
+    }
+
+    /// A service which directly proxies requests to a lazily-launched component.
+    pub struct ComponentProxyService<S> {
+        app_or_args: AppOrArgs,
+        marker: PhantomData<S>,
+    }
+
+    impl<S: ServiceMarker> ServiceProvider for ComponentProxyService<S> {
+        fn can_serve(&self, service_name: &str) -> bool {
+            service_name == S::NAME
+        }
+
+        fn serve(&mut self, service_name: String, chan: zx::Channel) {
+            debug_assert!(service_name == S::NAME);
+            let app = match std::mem::replace(&mut self.app_or_args, AppOrArgs::FailedLaunch) {
+                AppOrArgs::Args { component_url, args } => {
+                    let res = (|| crate::client::launch(
+                        &crate::client::launcher()?,
+                        component_url,
+                        args,
+                    ))();
+                    match res {
+                        Ok(app) => app,
+                        Err(e) => {
+                            eprintln!("ComponentProxyService failed to launch component: {:?}", e);
+                            return
+                        }
+                    }
+                }
+                AppOrArgs::App(app) => app,
+                AppOrArgs::FailedLaunch => return,
+            };
+            if let Err(e) = app.pass_to_named_service(&*service_name, chan) {
+                eprintln!("ComponentProxyService failed to pass along channel: {:?}", e);
+            }
+            self.app_or_args = AppOrArgs::App(app);
+        }
+    }
+
+    /*
+    /// Start serving directory protocol service requests via a `ServiceList`.
+    /// The resulting `ServiceList` can be attached to a new environment in
+    /// order to provide child components with access to these services.
+    pub fn start_services_list(self) -> Result<(FdioServer, ServiceList), Error> {
+        let (chan1, chan2) = zx::Channel::create()?;
+
+        self.start_on_channel(chan1).map(|fdio_server| {
+            let names = fdio_server.factories
+                            .iter()
+                            .map(|x| x.service_name().to_owned())
+                            .collect();
+            (
+                fdio_server,
+                ServiceList {
+                    names,
+                    provider: None,
+                    host_directory: Some(chan2),
+                },
+            )
+        })
+    }
+
+    /// Starts a new component inside an environment that only has access to
+    /// the services provided through this `ServicesServer`.
+    ///
+    /// Note that the resulting `App` and `EnvironmentControllerProxy` must be kept
+    /// alive for the component to continue running. Once they are dropped, the
+    /// component will be destroyed.
+    pub fn launch_component_in_nested_environment(
+        self,
+        url: String,
+        arguments: Option<Vec<String>>,
+        environment_label: &str,
+    ) -> Result<(FdioServer, EnvironmentControllerProxy, crate::client::App), Error> {
+        let env = crate::client::connect_to_service::<EnvironmentMarker>()
+            .context("connecting to current environment")?;
+        let services_with_loader = self.add_proxy_service::<LoaderMarker>();
+        let (fdio_server, mut service_list) = services_with_loader.start_services_list()?;
+
+        let (new_env, new_env_server_end) = fidl::endpoints::create_proxy()?;
+        let (new_env_controller, new_env_controller_server_end) = fidl::endpoints::create_proxy()?;
+        env.create_nested_environment(
+            new_env_server_end,
+            Some(new_env_controller_server_end),
+            Some(environment_label),
+            Some(fidl::encoding::OutOfLine(&mut service_list)),
+            &mut EnvironmentOptions {
+                inherit_parent_services: false,
+                allow_parent_runners: false,
+                kill_on_oom: false,
+            },
+        ).context("creating isolated environment")?;
+
+        let (launcher_proxy, launcher_server_end) = fidl::endpoints::create_proxy()?;
+        new_env.get_launcher(launcher_server_end)
+            .context("getting nested environment launcher")?;
+
+        let app = crate::client::launch(&launcher_proxy, url, arguments)?;
+        Ok((fdio_server, new_env_controller, app))
+    }
+    */
+
+    /// `ServiceConnectStream` is a stream of service connect requests.
+    ///
+    /// Internally, it acts as a very basic vfs directory server that only
+    /// responds to  OPEN and CLONE messages. OPEN requests cause the stream
+    /// to yield a (service_name, channel) pair.
     #[must_use = "futures must be polled"]
-    pub struct FdioServer {
-        // The open connections to this FdioServer. These connections
+    pub struct ServiceConnectStream {
+        // The open connections to this FDIO server. These connections
         // represent external clients who may attempt to open services.
         connections: FuturesUnordered<StreamFuture<DirectoryRequestStream>>,
-        // The collection of services, exported from the current process,
-        // which may be opened from external clients.
-        factories: Vec<Box<ServiceFactory>>,
     }
 
-    impl Unpin for FdioServer {}
+    impl Unpin for ServiceConnectStream {}
 
-    impl FdioServer {
-        /// Add an additional connection to the `FdioServer` to provide services to.
-        pub fn serve_connection(&mut self, chan: fasync::Channel) {
-            self.connections.push(DirectoryRequestStream::from_channel(chan).into_future())
+    impl ServiceConnectStream {
+        /// Create a new `ServiceConnectStream`.
+        ///
+        /// In order for this stream to yield any elements, it will first have to be given
+        /// channels to serve.
+        pub fn new() -> Self {
+            ServiceConnectStream { connections: FuturesUnordered::new() }
         }
 
-        fn handle_request(&mut self, req: DirectoryRequest) -> Result<(), Error> {
+        /// Create a new `ServiceConnectStream` from a channel on which to provide services.
+        pub fn from_channel(chan: fasync::Channel) -> Self {
+            let mut this = Self::new();
+            this.serve_channel(chan);
+            this
+        }
+
+        /// Add an additional connection to provide services to.
+        pub fn serve_channel(&mut self, chan: fasync::Channel) -> &mut Self {
+            self.connections.push(DirectoryRequestStream::from_channel(chan).into_future());
+            self
+        }
+
+        fn handle_request(&mut self, req: DirectoryRequest) -> Result<Option<(String, zx::Channel)>, Error> {
             match req {
-                DirectoryRequest::Clone { flags: _, object, control_handle: _ } => {
+                DirectoryRequest::Clone { object, .. } => {
                     let service_channel = fasync::Channel::from_channel(object.into_channel())?;
-                    self.serve_connection(service_channel);
-                    Ok(())
+                    self.serve_channel(service_channel);
                 }
-                DirectoryRequest::Close { responder, } => {
-                    responder.send(zx::sys::ZX_OK).map_err(|e| e.into())
-                }
-                DirectoryRequest::Open { flags: _, mode: _, path, object, control_handle: _, } => {
+                DirectoryRequest::Close { responder, } => responder.send(zx::sys::ZX_OK)?,
+                DirectoryRequest::Open { path, object, .. } => {
                     // This mechanism to open "public" redirects the service
                     // request to the FDIO Server itself for historical reasons.
                     //
@@ -473,21 +567,17 @@ pub mod server {
                     // TODO(smklein): Implement a more realistic pseudo-directory,
                     // capable of distinguishing between different characteristics
                     // of imported / exported directories.
+                    let channel = object.into_channel();
                     if path == "public" {
-                        let service_channel = fasync::Channel::from_channel(object.into_channel())?;
-                        self.serve_connection(service_channel);
-                        return Ok(());
+                        let service_channel = fasync::Channel::from_channel(channel)?;
+                        self.serve_channel(service_channel);
+                    } else {
+                        return Ok(Some((path, channel)));
                     }
-
-                    match self.factories.iter_mut().find(|factory| factory.service_name() == path) {
-                        Some(factory) => factory.spawn_service_zx_channel(object.into_channel()),
-                        None => eprintln!("No service found for path {}", path),
-                    }
-                    Ok(())
                 }
-                DirectoryRequest::Describe { responder } => {
+                DirectoryRequest::Describe { responder, .. } => {
                     let mut info = NodeInfo::Directory(DirectoryObject { reserved: 0 } );
-                    responder.send(&mut info).map_err(|e| e.into())
+                    responder.send(&mut info)?;
                 }
                 // Unsupported / Ignored methods.
                 DirectoryRequest::GetAttr { responder, } => {
@@ -500,60 +590,44 @@ pub mod server {
                         creation_time: 0,
                         modification_time: 0,
                     };
-                    responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED, &mut attrs).map_err(|e| e.into())
+                    responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED, &mut attrs)?;
                 }
-                DirectoryRequest::SetAttr { flags: _, attributes:_, responder, } => {
-                    responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED).map_err(|e| e.into())
-                }
-                DirectoryRequest::Ioctl { opcode: _, max_out: _, handles: _, in_: _, responder, } => {
+                DirectoryRequest::SetAttr { responder, .. } => responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED)?,
+                DirectoryRequest::Ioctl { responder, .. } => {
                     responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED,
                                    &mut std::iter::empty(),
-                                   &mut std::iter::empty()).map_err(|e| e.into())
+                                   &mut std::iter::empty())?
                 }
-                DirectoryRequest::Sync { responder, } => {
-                    responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED).map_err(|e| e.into())
-                }
-                DirectoryRequest::Unlink { path: _, responder, } => {
-                    responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED).map_err(|e| e.into())
-                }
-                DirectoryRequest::ReadDirents { max_bytes: _, responder, } => {
-                    responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED,
-                                   &mut std::iter::empty()).map_err(|e| e.into())
-                }
-                DirectoryRequest::Rewind { responder, } => {
-                    responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED).map_err(|e| e.into())
-                }
-                DirectoryRequest::GetToken { responder, } => {
-                    responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED, None).map_err(|e| e.into())
-                }
-                DirectoryRequest::Rename { src: _, dst_parent_token: _, dst: _, responder, } => {
-                    responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED).map_err(|e| e.into())
-                }
-                DirectoryRequest::Link { src: _, dst_parent_token: _, dst: _, responder, } => {
-                    responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED).map_err(|e| e.into())
-                }
-                DirectoryRequest::Watch { mask: _, options: _, watcher: _, responder, } => {
-                    responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED).map_err(|e| e.into())
-                }
+                DirectoryRequest::Sync { responder, } => responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED)?,
+                DirectoryRequest::Unlink { responder, .. } => responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED)?,
+                DirectoryRequest::ReadDirents { responder, .. } => responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED, &mut std::iter::empty())?,
+                DirectoryRequest::Rewind { responder, } => responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED)?,
+                DirectoryRequest::GetToken { responder, } => responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED, None)?,
+                DirectoryRequest::Rename { responder, .. } => responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED)?,
+                DirectoryRequest::Link { responder, .. } => responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED)?,
+                DirectoryRequest::Watch { responder, .. } => responder.send(zx::sys::ZX_ERR_NOT_SUPPORTED)?,
             }
+            Ok(None)
         }
     }
 
-    impl Future for FdioServer {
-        type Output = Result<(), Error>;
+    impl Stream for ServiceConnectStream {
+        type Item = (String, zx::Channel);
 
-        fn poll(mut self: Pin<&mut Self>, lw: &LocalWaker) -> Poll<Self::Output> {
+        fn poll_next(mut self: Pin<&mut Self>, lw: &LocalWaker) -> Poll<Option<Self::Item>> {
             loop {
-                match self.connections.poll_next_unpin(lw) {
-                    Poll::Ready(Some((maybe_request, stream))) => {
-                        if let Some(Ok(request)) = maybe_request {
-                            match self.handle_request(request) {
-                                Ok(()) => self.connections.push(stream.into_future()),
-                                _ => (),
-                            }
+                let (maybe_request, stream) = match self.connections.poll_next_unpin(lw) {
+                    Poll::Ready(Some(r)) => r,
+                    Poll::Ready(None) => return Poll::Ready(None),
+                    Poll::Pending => return Poll::Pending,
+                };
+                if let Some(Ok(request)) = maybe_request {
+                    if let Ok(opt) = self.handle_request(request) {
+                        self.connections.push(stream.into_future());
+                        if let Some(r) = opt {
+                            return Poll::Ready(Some(r));
                         }
-                    },
-                    Poll::Ready(None) | Poll::Pending => return Poll::Pending,
+                    }
                 }
             }
         }
