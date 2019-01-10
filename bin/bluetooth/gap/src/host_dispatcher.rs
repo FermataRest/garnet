@@ -64,10 +64,13 @@ impl<H: Host> HostDispatcher<H> {
 
     fn add_host(&mut self, id: HostId, host: H) {
         self.hosts.insert(id, host);
+        // TODO - update states, e.g. discovery?
     }
 
-    fn rm_host(&mut self, _path: &Path) {
-        panic!("NYI");
+    fn rm_host(&mut self, to_be_removed: &Path) {
+        // only keep ones != our path, i.e. remove if it has our path
+        self.hosts.retain(|_,h| h.path() != to_be_removed);
+        // TODO - update states, e.g. discovery?
     }
 
     // TODO

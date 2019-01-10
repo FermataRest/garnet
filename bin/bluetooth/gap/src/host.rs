@@ -32,7 +32,9 @@ pub trait Discovery {
 }
 
 /// A type that represents the BT Host subsystem
-pub trait Host : Discovery + Send + Sync + 'static {}
+pub trait Host : Discovery + Send + Sync + 'static {
+    fn path(&self) -> &Path;
+}
 
 /// Type representing a BT Adapter with a loaded Host Device Driver
 pub struct FidlHost {
@@ -43,7 +45,6 @@ pub struct FidlHost {
 
 impl FidlHost {
     pub fn get_info(&self) -> AdapterInfo { clone_host_info(&self.info) }
-    pub fn path(&self) -> &Path { &self.device_path }
 }
 
 /// Initialize a HostDevice
@@ -87,7 +88,9 @@ fn fidl_err_to_bt(_err: fidl::Error) -> bt::Error {
   bt::Error::BadResponseFromAdapter
 }
 
-impl Host for FidlHost {}
+impl Host for FidlHost {
+    fn path(&self) -> &Path { &self.device_path }
+}
 
 #[cfg(test)]
 mod fake {
@@ -114,7 +117,11 @@ impl Discovery for fake::Host {
 }
 
 #[cfg(test)]
-impl Host for fake::Host { }
+impl Host for fake::Host {
+    fn path(&self) -> &Path {
+        panic!("NYI");
+    }
+}
 
 
 
