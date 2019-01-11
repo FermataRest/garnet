@@ -46,20 +46,22 @@ fn main() -> Result<(), Error> {
     }).map(|_| ()));
     */
 
+    let system_ = system.clone();
+
     let d_ = dispatcher.clone();
     let _server =
         ServicesServer::new()
-            .add_service((ControlMarker::NAME, move |chan: fasync::Channel| { run_control_service(d_.clone(), chan)}))
+            .add_service((ControlMarker::NAME, move |chan: fasync::Channel| { run_control_service(system_.clone(), d_.clone(), chan)}))
             .start()?;
 
     system.run(executor)
 }
 
-fn run_control_service<H: Host>(hd: ActorHandle<HostDispatcherMsg<H>>, chan: fasync::Channel) {
+fn run_control_service<H: Host>(system: System, hd: ActorHandle<HostDispatcherMsg<H>>, chan: fasync::Channel) {
     fasync::spawn({
         let dispatcher = hd.clone();
         async {
-            await!(control_service(dispatcher, chan))
+            await!(control_service(system, dispatcher, chan))
               .unwrap_or_else(|e| eprintln!("Failed to spawn {:?}", e))
     }})
 }

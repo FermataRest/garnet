@@ -1,9 +1,10 @@
-use failure::Error;
-use failure::err_msg;
-use futures::channel::mpsc;
-use futures::{Stream};
-use futures::task::Poll;
-use futures::task::LocalWaker;
+use failure::{Error, err_msg};
+use futures::{
+    channel::{oneshot, mpsc},
+    Future,
+    Stream,
+    task::{LocalWaker, Poll}
+};
 use core::pin::Pin;
 use std::sync::Arc;
 use parking_lot::RwLock;
@@ -50,7 +51,7 @@ trait ActorProc {
 }
 
 struct ActorStream {
-    inner: Box<dyn ActorProc>
+    inner: Box<dyn ActorProc + Send + Sync + 'static>
 }
 
 impl Stream for ActorStream {
@@ -94,10 +95,10 @@ pub struct System {
 
 impl System {
     /// Spawn an Actor of type A, returning a handle to its inbox
-    pub fn spawn<A: Actor + 'static>(&mut self, actor: A) -> ActorHandle<A::Message> {
+    pub fn spawn<A: Actor + Send + Sync + 'static>(&mut self, actor: A) -> ActorHandle<A::Message> {
         let (sender, inbox) = mpsc::unbounded::<A::Message>();
         let cx = ActorContext{ system: self.clone(), handle: ActorHandle::Channel(sender.clone())};
-        let dyn_actor: Box<dyn ActorProc> = Box::new(ActorCell{ actor, inbox, cx });
+        let dyn_actor: Box<dyn ActorProc + Send + Sync + 'static> = Box::new(ActorCell{ actor, inbox, cx });
         self.inner.write().spawn(dyn_actor);
         ActorHandle::Channel(sender)
     }
@@ -128,7 +129,7 @@ impl SystemInner {
             executor: None
         }
     }
-    fn spawn(&mut self, actor: Box<dyn ActorProc>) {
+    fn spawn(&mut self, actor: Box<dyn ActorProc + Send + Sync + 'static>) {
         /*
         if let Some(executor) = self.executor {
             executor.spawn(runActor(a, self));
@@ -151,13 +152,6 @@ impl SystemInner {
         Ok(())
     }
 }
-
-/*
-/// A mailbox that can receive messages of type `Msg`
-pub struct ActorHandle<Msg> {
-    channel: mpsc::UnboundedSender<Msg>
-}
-*/
 
 /// A mailbox that can receive messages of type `Msg`
 pub enum ActorHandle<Msg> {
@@ -211,29 +205,41 @@ impl<Msg> Clone for ActorHandle<Msg> {
     }
 }
 
+struct OneShotActor<T> ( Option<oneshot::Sender<T>> );
 
-/// Test
+impl<T : Send + Sync + 'static> Actor for OneShotActor<T> {
+    type Message = T;
 
-/*
-fn main() {
-    println!("Hello, world!");
-
-    let mut system = System::new();
-    let hello = system.spawn(Hello{});
-    let executor = Executor{};
-    let _ = hello.unbounded_send(String::from("World"));
-    let _ = system.run(executor);
-}
-*/
-
-struct Hello {}
-
-impl Actor for Hello {
-    type Message = String;
-
-    fn update(&mut self, msg: Self::Message, _cx: ActorContext<Hello>) {
-        println!("Hello, {}", msg);
+    fn update(&mut self, msg: Self::Message, _context: ActorContext<Self>) {
+        match self.0.take() {
+            Some(chan) => {
+                let _ignore_result = chan.send(msg);
+            }
+            None => () // do nothing
+        }
     }
 }
 
+/*
+impl<T : Send + Sync + 'static> Actor for oneshot::Sender<T> {
+    type Message = T;
 
+    fn update(&mut self, msg: Self::Message, _context: ActorContext<Self>) {
+        let _ignore_result = self.send(msg);
+    }
+}
+*/
+
+/// Implements the *ask* pattern, whereby we send a message to an actor
+/// passing the handle of a oneshot actor to receive the response message
+/// and returna a `Future` that will be completed when the oneshot actor
+/// receives the response
+pub fn ask<Msg, Response, F>(system: &mut System, target: &mut ActorHandle<Msg>, construct_msg: F) -> impl Future<Output = Result<Response, oneshot::Canceled>>
+    where F: FnOnce(ActorHandle<Response>) -> Msg,
+          Msg: Send + Sync + 'static,
+          Response: Send + Sync + 'static {
+        let (sender, receiver) = oneshot::channel::<Response>();
+        let handle = system.spawn(OneShotActor(Some(sender)));
+        target.send(construct_msg(handle));
+        receiver
+}
