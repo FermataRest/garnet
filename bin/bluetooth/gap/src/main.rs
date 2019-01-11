@@ -37,14 +37,7 @@ fn main() -> Result<(), Error> {
     let executor = fasync::Executor::new().context("Error creating executor")?;
     let mut system = System::new();
     let dispatcher = system.spawn(HostDispatcher::<FidlHost>::new());
-    let d = dispatcher.clone();
-    watch_for_hosts(d);
-    /*
-    fasync::spawn(watch_hosts().try_for_each(move |msg| {
-        d.send(HostDispatcherMsg::AdapterMsg(msg));
-        async { Ok(()) }
-    }).map(|_| ()));
-    */
+    watch_for_hosts(dispatcher.clone());
 
     let system_ = system.clone();
 
@@ -57,9 +50,8 @@ fn main() -> Result<(), Error> {
     system.run(executor)
 }
 
-fn run_control_service<H: Host>(system: System, hd: ActorHandle<HostDispatcherMsg<H>>, chan: fasync::Channel) {
+fn run_control_service<H: Host>(system: System, dispatcher: ActorHandle<HostDispatcherMsg<H>>, chan: fasync::Channel) {
     fasync::spawn({
-        let dispatcher = hd.clone();
         async {
             await!(control_service(system, dispatcher, chan))
               .unwrap_or_else(|e| eprintln!("Failed to spawn {:?}", e))
