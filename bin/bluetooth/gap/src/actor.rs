@@ -3,7 +3,8 @@ use futures::{
     channel::{oneshot, mpsc},
     Future,
     Stream,
-    task::{LocalWaker, Poll}
+    StreamExt,
+    task::{LocalWaker, Poll, Spawn, SpawnExt}
 };
 use core::pin::Pin;
 use std::sync::Arc;
@@ -14,12 +15,6 @@ use fuchsia_async as fasync;
 pub trait Actor {
     type Message: Send + Sync;
 
-/*
-   Could have this be Envelope<Message>, to allow some standard headers.
-
-   Could do it via message traits ala Actix What about types responders?
-   What do I send as the message target? Perhaps just route via oneshot channels?
-   */
     fn update(&mut self, msg: Self::Message, context: ActorContext<Self>);
     // TODO - handle errors by returning a result?
     // Then can terminate actors if they return an error?
@@ -46,18 +41,17 @@ struct ActorCell<A: Actor> {
     cx: ActorContext<A>
 }
 
+// TODO just move this into ActorCell?
 trait ActorProc {
     fn run_next(&mut self, lw: &LocalWaker) -> Poll<Option<()>>;
 }
 
-struct ActorStream {
-    inner: Box<dyn ActorProc + Send + Sync + 'static>
-}
+struct ActorStream ( Box<dyn ActorProc + Send + Sync + 'static> );
 
 impl Stream for ActorStream {
   type Item = ();
   fn poll_next(self: Pin<&mut Self>, lw: &LocalWaker) -> Poll<Option<Self::Item>> {
-      Pin::get_mut(self).inner.run_next(lw)
+      Pin::get_mut(self).0.run_next(lw)
   }
 }
 
@@ -78,14 +72,6 @@ impl<A: Actor> ActorProc for ActorCell<A> {
 
    This should include being executed in a multi-threaded scenerio, in which case
    we want to ensure that each actor is only executed on a single thread at a time.
-
-   * In theory each actor being processed is a stream of incoming messages
-   * for_each-ing the stream gives a future per actor
-   * which should become a task per actor in the executor
-   * The system can just for-each each actor and then join the futures
-   * But what about dynamic spawning?
-     * With a handle to the system, actors can spawn more actors
-
    */
 
 #[derive(Clone)]
@@ -98,16 +84,15 @@ impl System {
     pub fn spawn<A: Actor + Send + Sync + 'static>(&mut self, actor: A) -> ActorHandle<A::Message> {
         let (sender, inbox) = mpsc::unbounded::<A::Message>();
         let cx = ActorContext{ system: self.clone(), handle: ActorHandle::Channel(sender.clone())};
-        let dyn_actor: Box<dyn ActorProc + Send + Sync + 'static> = Box::new(ActorCell{ actor, inbox, cx });
+        let dyn_actor = ActorStream(Box::new(ActorCell{ actor, inbox, cx }));
         self.inner.write().spawn(dyn_actor);
         ActorHandle::Channel(sender)
     }
 
     /// Run the system using the given Executor. This allows the System to spawn further tasks onto
     /// the executor during execution
-    // TODO - abstract using a trait for the Executor?
-    pub fn run(self, executor: fasync::Executor) -> Result<(),Error> {
-        self.inner.write().run(executor)
+    pub fn run<S: Spawn + Send + Sync + 'static>(self, spawner: S) -> Result<impl Future<Output = ()>,Error> {
+        self.inner.write().run(spawner)
     }
 
     /// Create a new System
@@ -119,37 +104,42 @@ impl System {
 /// Inner implementation details of the Actor System
 struct SystemInner {
     actors: Vec<ActorStream>,
-    executor: Option<fasync::Executor>
+    executor: Option<fasync::Executor>,
+    spawner: Option<Box<dyn Spawn + Send + Sync + 'static>>,
+    done: Option<oneshot::Sender<()>>,
 }
 
 impl SystemInner {
     fn new() -> SystemInner {
         SystemInner {
             actors: vec![],
-            executor: None
+            executor: None,
+            spawner: None,
+            done: None,
         }
     }
-    fn spawn(&mut self, actor: Box<dyn ActorProc + Send + Sync + 'static>) {
-        /*
-        if let Some(executor) = self.executor {
-            executor.spawn(runActor(a, self));
+    fn spawn(&mut self, actor: ActorStream) {
+        if let Some(spawner) = self.spawner.as_mut() {
+            let _ignored = spawner.spawn(actor.for_each(async move |_| ()));
+        } else {
+            self.actors.push(actor)
         }
-        */
-        self.actors.push(ActorStream{ inner: actor })
     }
 
-    fn run(&mut self, executor: fasync::Executor) -> Result<(),Error> {
-        if self.executor.is_some() {
+    fn run<S : Spawn + Send + Sync + 'static>(&mut self, spawner: S) -> Result<impl Future<Output = ()>,Error> {
+        if self.spawner.is_some() {
             return Err(err_msg("Actor System is already running"));
         }
-        self.executor = Some(executor);
-        if let Some(ref _ex) = self.executor {
-            for _a in self.actors.iter() {
-                //ex.spawn(runActor(a, self));
+        self.spawner = Some(Box::new(spawner));
+        if let Some(sp) = self.spawner.as_mut() {
+            while let Some(actor) = self.actors.pop() {
+                sp.spawn(actor.for_each(async move |_| ()))
+                    .map_err(|_| err_msg("could not spawn"))?;
             }
-            //ex.run_until_stalled();
         }
-        Ok(())
+        let (sender, receiver) = oneshot::channel::<()>();
+        self.done = Some(sender);
+        Ok(async{ let _ = await!(receiver); () })
     }
 }
 

@@ -34,7 +34,7 @@ use crate::adapters::*;
 use crate::control::control_service;
 
 fn main() -> Result<(), Error> {
-    let executor = fasync::Executor::new().context("Error creating executor")?;
+    let mut executor = fasync::Executor::new().context("Error creating executor")?;
     let mut system = System::new();
     let dispatcher = system.spawn(HostDispatcher::<FidlHost>::new());
     watch_for_hosts(dispatcher.clone());
@@ -47,7 +47,9 @@ fn main() -> Result<(), Error> {
             .add_service((ControlMarker::NAME, move |chan: fasync::Channel| { run_control_service(system_.clone(), d_.clone(), chan)}))
             .start()?;
 
-    system.run(executor)
+    let run = system.run(executor.ehandle())?;
+    executor.run_singlethreaded(run);
+    Ok(())
 }
 
 fn run_control_service<H: Host>(system: System, dispatcher: ActorHandle<HostDispatcherMsg<H>>, chan: fasync::Channel) {
