@@ -2,34 +2,22 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-//use failure::Error;
-use fidl_fuchsia_bluetooth_control::ControlRequest;
-use fidl_fuchsia_bluetooth_host::HostEvent;
-//use fuchsia_async::{self as fasync, TimeoutExt};
-//use fuchsia_syslog::{fx_log, fx_log_err, fx_log_info, fx_log_warn};
-use fuchsia_syslog::fx_log_warn;
-//use fuchsia_vfs_watcher as vfs_watcher;
-//use fuchsia_vfs_watcher::{WatchEvent, WatchMessage};
-//use fuchsia_zircon as zx;
-//use fuchsia_zircon::Duration;
-//use futures::TryStreamExt;
-//use futures::{task::{LocalWaker, Waker}, Future, Poll, TryFutureExt};
-//use parking_lot::RwLock;
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
-//use std::marker::Unpin;
-//use std::sync::{Arc, Weak};
-//use futures::channel::mpsc;
-use uuid::Uuid;
+use {
+    fidl_fuchsia_bluetooth_control::ControlRequest,
+    fidl_fuchsia_bluetooth_host::HostEvent,
+    fuchsia_syslog::fx_log_warn,
+    std::collections::{HashMap, HashSet},
+    std::path::{Path, PathBuf},
+    uuid::Uuid,
+};
 
-use crate::actor::{Actor, ActorHandle, ActorContext};
-//use crate::adapters::AdapterEvent;
-use crate::adapters::AdapterEvent::*;
-use crate::host::{Host};
-use crate::types::bt;
-use crate::types::*;
-use crate::types::DiscoveryState::*;
-use crate::discovery::*;
+use crate::{
+    actor::{Actor, ActorHandle, ActorContext},
+    adapters::AdapterEvent::*,
+    host::Host,
+    types::{*, DiscoveryState::*},
+    discovery::*
+};
 
 /// --- THE NEW BT-GAP ---
 
@@ -47,9 +35,6 @@ pub struct HostDispatcher<H: Host> {
     /// Discovery
     discovery:          DiscoveryState,
     discovery_sessions: HashSet<Uuid>,
-
-    // TODO - how do we respond to ControlSession?
-    //waiting_for_discovery: Vec<Oneshot::Sender<Result<()>>>
 }
 
 impl<H: Host> HostDispatcher<H> {
