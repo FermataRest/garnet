@@ -122,25 +122,6 @@ impl<H: Host> HostDispatcher<H> {
     }
 }
 
-/*
-impl HostDispatcher<FidlHost> {
-    /// Adds an adapter to the host dispatcher. Called by the watch_hosts device watcher
-    pub async fn add_adapter(&mut self, host: FidlHost) -> Result<(), Error> {
-        fx_log_info!("Adding Host Device: {:?}", host.path());
-        let info = host.get_info();
-        // TODO
-        //await!(try_restore_bonds(host.clone(), self.clone(), &info.address.clone()))?;
-
-        self.add_host(info.identifier.into(), host);
-
-        // Start listening to Host interface events.
-        //fasync::spawn(host::run(self.clone(), host.clone()).map(|_| ()));
-
-        Ok(())
-    }
-}
-*/
-
 pub enum HostDispatcherMsg<H> {
     StartDiscovery(ActorHandle<bt::Result<DiscoverySession>>),
     StopDiscovery(Uuid),
@@ -171,17 +152,45 @@ impl<H: Host + Send + Sync> Actor for HostDispatcher<H> {
     }
 }
 
-/*
 #[cfg(test)]
 mod test {
+    use futures::channel::mpsc;
+    use crate::host_dispatcher::*;
+    use crate::host::fake;
 
     #[test]
     fn test_discovery() {
-        let dispatcher = HostDispatcher::new::<Fake::Host>();
-        dispatcher.add_host(Fake::Host::new());
-        let discovery = dispatcher.start_discovery();
-        assert!(dispatcher.discovery == Discovering);
-        Drop::drop(discovery);
+        let mut dispatcher = HostDispatcher::<fake::Host>::new();
+        dispatcher.add_host(HostId::from("fakehost"), fake::Host::new());
+
+        let (sender, _receiver) = mpsc::unbounded::<HostDispatcherMsg<fake::Host>>();
+        let handle = ActorHandle::Channel(sender);
+        {
+            let _discovery_will_be_dropped = dispatcher.start_discovery(handle);
+            assert!(dispatcher.discovery == Discovering);
+            // Drop::drop(discovery);
+        }
+        // assert that _receiver received the termination?
+        assert!(dispatcher.discovery == NotDiscovering);
+    }
+
+    #[test]
+    fn test_discovery_2() {
+        let mut executor = fasync::Executor::new().context("Error creating executor")?;
+        let mut system = System::new();
+        let dispatcher = HostDispatcher::<fake::Host>::new();
+        dispatcher.add_host(HostId::from("fakehost"), fake::Host::new());
+        let dispatcher = system.spawn(dispatcher);
+        let run = system.run(executor.ehandle());
+
+        {
+            let _discovery_will_be_dropped = dispatcher.send(StartDiscovery);
+            let result = await!(ask(&mut system, &mut dispatcher, |h| HostDispatcherMsg::StartDiscovery(h)));
+            let result = executor.run(result);
+            // assert(fake_host.discovery == Discovering)
+        }
+        executor.run_until_stalled(run);
+        // assert(fake_host.discovery == NotDiscovering)
         assert!(dispatcher.discovery == NotDiscovering);
     }
 
@@ -201,7 +210,6 @@ mod test {
     }
     */
 }
-*/
 
 
 
@@ -250,21 +258,8 @@ impl HostDispatcher {
 }
 */
 
+
 /*
-pub fn rm_adapter(&mut self, adapter: Adapter) {
-    hosts -= adapter;
-
-    if hosts.empty() {
-        // terminate discovery
-        disable_discovery();
-        discovery_sessions.notify(DiscoveryTerminated);
-    }
-}
-
-pub fn start_discoverable(&Mut self) -> DiscoverableRequest {
-    DiscoverableRequest{ self }
-}
-
 /// Set the active adapter for this HostDispatcher
 pub fn set_active_adapter(&mut self, id: HostId) -> Result<()> {
     if self.hosts.contains_key(id) {
@@ -291,22 +286,5 @@ pub fn set_pairing_delegate(&mut self, delegate: Option<PairingDelegateProxy>) -
         self.pairing_delegate = delegate;
         delegate.is_some()
     }
-}
-
-/// Add a new host to the dispatcher
-fn add_host(&mut self, id: HostId, host: Adapter) {
-    fx_log_info!("Host added: {:?}", host.read().get_info().identifier);
-    let info = host.get_info();
-    self.hosts.insert(id, host);
-
-    // Notify Control interface clients about the new device.
-    self.notify_event_listeners(|l| {
-        let _res = l.send_on_adapter_updated(&mut clone_host_info(&info));
-    });
-}
-
-/// Remove a host from the dispatcher
-fn rm_host(&mut self, id: HostId, host: Host) {
-    fx_log_info!("Host removed: {:?}", host.get_info().identifier);
 }
 */

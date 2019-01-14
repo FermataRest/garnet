@@ -93,7 +93,7 @@ impl Host for FidlHost {
 }
 
 #[cfg(test)]
-mod fake {
+pub mod fake {
     /// A Fake Host for unit testing
     pub struct Host {}
 

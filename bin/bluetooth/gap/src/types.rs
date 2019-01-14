@@ -6,9 +6,9 @@ pub struct HostId{
     uuid: String
 }
 
-impl From<String> for HostId {
-    fn from(uuid: String) -> HostId {
-        HostId{ uuid }
+impl<S: AsRef<str>> From<S> for HostId {
+    fn from(uuid: S) -> HostId {
+        HostId{ uuid: String::from(uuid.as_ref()) }
     }
 }
 
