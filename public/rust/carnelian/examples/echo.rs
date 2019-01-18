@@ -2,11 +2,16 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#![feature(async_await, await_macro, futures_api)]
+
 use carnelian::{App, AppAssistant, ViewAssistant, ViewAssistantContext, ViewAssistantPtr};
-use failure::{bail, Error};
+use failure::{Error, ResultExt};
+use fidl::endpoints::{RequestStream, ServiceMarker};
+use fidl_fidl_examples_echo::{EchoMarker, EchoRequest, EchoRequestStream};
 use fidl_fuchsia_ui_gfx::{self as gfx, ColorRgba};
 use fuchsia_async as fasync;
 use fuchsia_scenic::{Material, Rectangle, SessionPtr, ShapeNode};
+use futures::prelude::*;
 use parking_lot::Mutex;
 use std::{any::Any, cell::RefCell};
 
@@ -24,13 +29,30 @@ impl AppAssistant for EchoAppAssistant {
     }
 
     fn get_published_services_list(&self) -> Vec<&'static str> {
-        Vec::new()
+        vec![EchoMarker::NAME]
     }
 
     fn handle_service_request(
-        &mut self, _service_name: &str, _channel: fasync::Channel,
+        &mut self, service_name: &str, channel: fasync::Channel,
     ) -> Result<(), Error> {
-        bail!("handle_service_request not implemented");
+        if service_name == EchoMarker::NAME {
+            fasync::spawn(
+                async move {
+                    let mut stream = EchoRequestStream::from_channel(channel);
+                    while let Some(EchoRequest::EchoString { value, responder }) =
+                        await!(stream.try_next()).context("error running echo server")?
+                    {
+                        // TODO: Also display this in the view
+                        responder
+                            .send(value.as_ref().map(|s| &**s))
+                            .context("error sending response")?;
+                    }
+                    Ok(())
+                }
+                    .unwrap_or_else(|e: failure::Error| eprintln!("{:?}", e)),
+            );
+        }
+        Ok(())
     }
 }
 
@@ -73,7 +95,7 @@ impl ViewAssistant for EchoViewAssistant {
     }
 
     fn handle_message(&mut self, _message: &Any) {
-        // If spinning square had any custom messages they
+        // If Echo had any custom messages they
         // would be handled here.
     }
 }

@@ -11,6 +11,7 @@ rustc_library("carnelian") {
   version = "0.1.0"
   edition = "2018"
   deps = [
+    "//garnet/examples/fidl/services:echo2-rustc",
     "//garnet/public/fidl/fuchsia.fonts:fuchsia.fonts-rustc",
     "//garnet/public/fidl/fuchsia.images:fuchsia.images-rustc",
     "//garnet/public/fidl/fuchsia.math:fuchsia.math-rustc",
@@ -99,6 +100,7 @@ rustc_binary("echo_example") {
   edition = "2018"
   source_root = "examples/echo.rs"
   deps = [
+    "//garnet/examples/fidl/services:echo2-rustc",
     "//garnet/public/fidl/fuchsia.math:fuchsia.math-rustc",
     "//garnet/public/fidl/fuchsia.ui.gfx:fuchsia.ui.gfx-rustc",
     "//garnet/public/fidl/fuchsia.ui.scenic:fuchsia.ui.scenic-rustc",
@@ -182,5 +184,3 @@ package("echo_rs") {
     },
   ]
 }
-
-
