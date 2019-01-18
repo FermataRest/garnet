@@ -3,7 +3,7 @@
 // found in the LICENSE file.
 
 use crate::view::{NewViewParams, ViewAssistantPtr, ViewController, ViewControllerPtr, ViewKey};
-use failure::{Error, ResultExt};
+use failure::{bail, Error, ResultExt};
 use fidl::endpoints::{RequestStream, ServerEnd, ServiceMarker};
 use fidl_fuchsia_ui_app as viewsv2;
 use fidl_fuchsia_ui_viewsv1::{
@@ -32,6 +32,18 @@ pub trait AppAssistant: Send {
 
     /// Called when the Fuchsia view system requests that a view be created.
     fn create_view_assistant(&mut self, session: &SessionPtr) -> Result<ViewAssistantPtr, Error>;
+
+    /// Return a list of strings representing services this app wishes to publish
+    fn get_published_services_list(&self) -> Vec<&'static str> {
+        Vec::new()
+    }
+
+    /// Handle a request to connect to a service
+    fn handle_service_request(
+        &mut self, _service_name: &str, _channel: fasync::Channel,
+    ) -> Result<(), Error> {
+        bail!("handle_service_request not implemented");
+    }
 }
 
 pub type AppAssistantPtr = Mutex<Box<dyn AppAssistant>>;
@@ -125,13 +137,12 @@ impl App {
         Ok(())
     }
 
-    fn spawn_view_provider_server(chan: fasync::Channel, app: &AppPtr) {
-        let app = app.clone();
+    fn spawn_view_provider_server(chan: fasync::Channel) {
         fasync::spawn(
             ViewProviderRequestStream::from_channel(chan)
                 .try_for_each(move |req| {
                     let CreateView { view_owner, .. } = req;
-                    app.lock()
+                    APP.lock()
                         .create_view(view_owner)
                         .unwrap_or_else(|e| eprintln!("create_view error: {:?}", e));
                     futures::future::ready(Ok(()))
@@ -140,13 +151,12 @@ impl App {
         )
     }
 
-    fn spawn_v2_view_provider_server(chan: fasync::Channel, app: &AppPtr) {
-        let app = app.clone();
+    fn spawn_v2_view_provider_server(chan: fasync::Channel) {
         fasync::spawn(
             viewsv2::ViewProviderRequestStream::from_channel(chan)
                 .try_for_each(move |req| {
                     let viewsv2::ViewProviderRequest::CreateView { token, .. } = req;
-                    app.lock()
+                    APP.lock()
                         .create_view2(token)
                         .unwrap_or_else(|e| eprintln!("create_view2 error: {:?}", e));
                     futures::future::ready(Ok(()))
@@ -155,17 +165,39 @@ impl App {
         )
     }
 
+    fn spawn_assistant_server(name: &str, channel: fasync::Channel) {
+        APP.lock()
+            .assistant
+            .as_ref()
+            .unwrap()
+            .lock()
+            .handle_service_request(name, channel)
+            .unwrap_or_else(|e| eprintln!("error in handle_service_request: {:?}", e))
+    }
+
     fn start_services(app: &AppPtr) -> Result<FdioServer, Error> {
-        let app_view_provider = app.clone();
-        let app_view_provider2 = app.clone();
         let services_server = component::server::ServicesServer::new();
-        let services_server = services_server
+        let mut services_server = services_server
             .add_service((ViewProviderMarker::NAME, move |channel| {
-                Self::spawn_view_provider_server(channel, &app_view_provider);
+                Self::spawn_view_provider_server(channel);
             }))
             .add_service((viewsv2::ViewProviderMarker::NAME, move |channel| {
-                Self::spawn_v2_view_provider_server(channel, &app_view_provider2);
+                Self::spawn_v2_view_provider_server(channel);
             }));
+
+        for one_name in app
+            .lock()
+            .assistant
+            .as_ref()
+            .unwrap()
+            .lock()
+            .get_published_services_list()
+        {
+            services_server = services_server.add_service((one_name, move |channel| {
+                Self::spawn_assistant_server(one_name, channel);
+            }));
+        }
+
         Ok(services_server.start()?)
     }
 }
