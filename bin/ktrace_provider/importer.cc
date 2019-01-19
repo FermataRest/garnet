@@ -17,7 +17,13 @@ namespace {
 
 constexpr zx_koid_t kNoProcess = 0u;
 constexpr zx_koid_t kKernelThreadFlag = 0x100000000;
-constexpr uint32_t kProbeFlag = 0x800;
+
+constexpr zx_koid_t kKernelPseudoKoidBase = 0x00000000'70000000u;
+// constexpr zx_koid_t kKernelPseudoPidBase = kKernelPseudoKoidBase +
+// 0x00000000'01000000u; constexpr zx_koid_t kKernelPseudoTidBase =
+// kKernelPseudoKoidBase + 0x00000000'02000000u;
+constexpr zx_koid_t kKernelPseudoCpuBase =
+    kKernelPseudoKoidBase + 0x00000000'03000000u;
 
 constexpr uint64_t ToUInt64(uint32_t lo, uint32_t hi) {
   return (static_cast<uint64_t>(hi) << 32) | lo;
@@ -58,6 +64,7 @@ Importer::Importer(trace_context_t* context)
       ipc_category_ref_(MAKE_STRING("kernel:ipc")),
       irq_category_ref_(MAKE_STRING("kernel:irq")),
       probe_category_ref_(MAKE_STRING("kernel:probe")),
+      sched_category_ref_(MAKE_STRING("kernel:sched")),
       syscall_category_ref_(MAKE_STRING("kernel:syscall")),
       channel_category_ref_(MAKE_STRING("kernel:channel")),
       vcpu_category_ref_(MAKE_STRING("kernel:vcpu")),
@@ -118,8 +125,15 @@ bool Importer::ImportRecord(const ktrace_header_t* record, size_t record_size) {
     }
   }
 
-  if (KTRACE_EVENT(record->tag) & kProbeFlag)
+  const bool is_named_event =
+      KTRACE_EVENT(record->tag) & KTRACE_NAMED_EVENT_BIT;
+  const bool is_probe_group = KTRACE_GROUP(record->tag) & KTRACE_GRP_PROBE;
+  const bool is_duration =
+      KTRACE_FLAGS(record->tag) & (KTRACE_FLAGS_BEGIN | KTRACE_FLAGS_END);
+  if (is_named_event && is_probe_group)
     return ImportProbeRecord(record, record_size);
+  else if (is_named_event && is_duration)
+    return ImportDurationRecord(record, record_size);
 
   return ImportUnknownRecord(record, record_size);
 }
@@ -270,21 +284,60 @@ bool Importer::ImportNameRecord(const ktrace_rec_name_t* record,
 
 bool Importer::ImportProbeRecord(const ktrace_header_t* record,
                                  size_t record_size) {
-  uint32_t probe = KTRACE_EVENT(record->tag) & 0x7ff;
-  if (record_size >= 24) {
-    uint32_t arg0 = reinterpret_cast<const uint32_t*>(record + 1)[0];
-    uint32_t arg1 = reinterpret_cast<const uint32_t*>(record + 1)[1];
-    FXL_VLOG(2) << "PROBE: tag=0x" << std::hex << record->tag << ", probe=0x"
-                << probe << ", tid=" << std::dec << record->tid
-                << ", ts=" << record->ts << ", arg0=0x" << std::hex << arg0
-                << ", arg1=0x" << arg1;
-    return HandleProbe(record->ts, record->tid, probe, arg0, arg1);
+  const uint32_t string_ref = KTRACE_EVENT_NAME_ID(record->tag);
+  const bool cpu_trace = KTRACE_FLAGS(record->tag) & KTRACE_FLAGS_CPU;
+
+  if (record_size == 24) {
+    const uint32_t arg0 = reinterpret_cast<const uint32_t*>(record + 1)[0];
+    const uint32_t arg1 = reinterpret_cast<const uint32_t*>(record + 1)[1];
+    FXL_VLOG(2) << "PROBE: tag=0x" << std::hex << record->tag
+                << ", string_ref=0x" << string_ref << ", tid=" << std::dec
+                << record->tid << ", ts=" << record->ts << ", arg0=0x"
+                << std::hex << arg0 << ", arg1=0x" << arg1;
+    return HandleProbe(record->ts, record->tid, string_ref, cpu_trace, arg0,
+                       arg1);
+  } else if (record_size == 32) {
+    const uint64_t arg0 = reinterpret_cast<const uint64_t*>(record + 1)[0];
+    const uint64_t arg1 = reinterpret_cast<const uint64_t*>(record + 1)[1];
+    FXL_VLOG(2) << "PROBE: tag=0x" << std::hex << record->tag
+                << ", string_ref=0x" << string_ref << ", tid=" << std::dec
+                << record->tid << ", ts=" << record->ts << ", arg0=0x"
+                << std::hex << arg0 << ", arg1=0x" << arg1;
+    return HandleProbe(record->ts, record->tid, string_ref, cpu_trace, arg0,
+                       arg1);
   }
 
-  FXL_VLOG(2) << "PROBE: tag=0x" << std::hex << record->tag << ", probe=0x"
-              << probe << ", tid=" << std::dec << record->tid
+  FXL_VLOG(2) << "PROBE: tag=0x" << std::hex << record->tag << ", string_ref=0x"
+              << string_ref << ", tid=" << std::dec << record->tid
               << ", ts=" << record->ts;
-  return HandleProbe(record->ts, record->tid, probe);
+  return HandleProbe(record->ts, record->tid, string_ref, cpu_trace);
+}
+
+bool Importer::ImportDurationRecord(const ktrace_header_t* record,
+                                    size_t record_size) {
+  const uint32_t string_ref = KTRACE_EVENT_NAME_ID(record->tag);
+  const bool cpu_trace = KTRACE_FLAGS(record->tag) & KTRACE_FLAGS_CPU;
+  const bool is_begin = KTRACE_FLAGS(record->tag) & KTRACE_FLAGS_BEGIN;
+  const bool is_end = KTRACE_FLAGS(record->tag) & KTRACE_FLAGS_END;
+
+  if (record_size == 32) {
+    const uint32_t arg0 = reinterpret_cast<const uint64_t*>(record + 1)[0];
+    const uint32_t arg1 = reinterpret_cast<const uint64_t*>(record + 1)[1];
+    if (is_begin)
+      return HandleDurationBegin(record->ts, record->tid, string_ref, cpu_trace,
+                                 arg0, arg1);
+    else if (is_end)
+      return HandleDurationEnd(record->ts, record->tid, string_ref, cpu_trace,
+                               arg0, arg1);
+  } else {
+    if (is_begin)
+      return HandleDurationBegin(record->ts, record->tid, string_ref,
+                                 cpu_trace);
+    else if (is_end)
+      return HandleDurationEnd(record->ts, record->tid, string_ref, cpu_trace);
+  }
+
+  return false;
 }
 
 bool Importer::ImportUnknownRecord(const ktrace_header_t* record,
@@ -338,9 +391,10 @@ bool Importer::HandleIRQName(uint32_t irq, const fbl::StringPiece& name) {
   return true;
 }
 
-bool Importer::HandleProbeName(uint32_t probe, const fbl::StringPiece& name) {
-  probe_names_.emplace(probe, trace_context_make_registered_string_copy(
-                                  context_, name.data(), name.length()));
+bool Importer::HandleProbeName(uint32_t string_ref,
+                               const fbl::StringPiece& name) {
+  probe_names_.emplace(string_ref, trace_context_make_registered_string_copy(
+                                       context_, name.data(), name.length()));
   return true;
 }
 
@@ -358,7 +412,7 @@ bool Importer::HandleVcpuExitMeta(uint32_t exit, const fbl::StringPiece& name) {
 
 bool Importer::HandleIRQEnter(trace_ticks_t event_time,
                               trace_cpu_number_t cpu_number, uint32_t irq) {
-  trace_thread_ref_t thread_ref = GetCpuCurrentThreadRef(cpu_number);
+  trace_thread_ref_t thread_ref = GetCpuPseudoThreadRef(cpu_number);
   if (!trace_is_unknown_thread_ref(&thread_ref)) {
     trace_string_ref_t name_ref = GetNameRef(irq_names_, "irq", irq);
     trace_context_write_duration_begin_event_record(
@@ -370,7 +424,7 @@ bool Importer::HandleIRQEnter(trace_ticks_t event_time,
 
 bool Importer::HandleIRQExit(trace_ticks_t event_time,
                              trace_cpu_number_t cpu_number, uint32_t irq) {
-  trace_thread_ref_t thread_ref = GetCpuCurrentThreadRef(cpu_number);
+  trace_thread_ref_t thread_ref = GetCpuPseudoThreadRef(cpu_number);
   if (!trace_is_unknown_thread_ref(&thread_ref)) {
     trace_string_ref_t name_ref = GetNameRef(irq_names_, "irq", irq);
     trace_context_write_duration_end_event_record(
@@ -594,9 +648,10 @@ bool Importer::HandleWaitOneDone(trace_ticks_t event_time, zx_koid_t thread,
 }
 
 bool Importer::HandleProbe(trace_ticks_t event_time, zx_koid_t thread,
-                           uint32_t probe) {
-  trace_thread_ref_t thread_ref = GetThreadRef(thread);
-  trace_string_ref_t name_ref = GetNameRef(probe_names_, "probe", probe);
+                           uint32_t string_ref, bool cpu_trace) {
+  trace_thread_ref_t thread_ref =
+      cpu_trace ? GetCpuPseudoThreadRef(thread) : GetThreadRef(thread);
+  trace_string_ref_t name_ref = GetNameRef(probe_names_, "probe", string_ref);
   trace_context_write_instant_event_record(context_, event_time, &thread_ref,
                                            &probe_category_ref_, &name_ref,
                                            TRACE_SCOPE_THREAD, nullptr, 0u);
@@ -604,12 +659,29 @@ bool Importer::HandleProbe(trace_ticks_t event_time, zx_koid_t thread,
 }
 
 bool Importer::HandleProbe(trace_ticks_t event_time, zx_koid_t thread,
-                           uint32_t probe, uint32_t arg0, uint32_t arg1) {
-  trace_thread_ref_t thread_ref = GetThreadRef(thread);
-  trace_string_ref_t name_ref = GetNameRef(probe_names_, "probe", probe);
+                           uint32_t string_ref, bool cpu_trace, uint32_t arg0,
+                           uint32_t arg1) {
+  trace_thread_ref_t thread_ref =
+      cpu_trace ? GetCpuPseudoThreadRef(thread) : GetThreadRef(thread);
+  trace_string_ref_t name_ref = GetNameRef(probe_names_, "probe", string_ref);
   trace_arg_t args[] = {
       trace_make_arg(arg0_name_ref_, trace_make_uint32_arg_value(arg0)),
       trace_make_arg(arg1_name_ref_, trace_make_uint32_arg_value(arg1))};
+  trace_context_write_instant_event_record(
+      context_, event_time, &thread_ref, &probe_category_ref_, &name_ref,
+      TRACE_SCOPE_THREAD, args, fbl::count_of(args));
+  return true;
+}
+
+bool Importer::HandleProbe(trace_ticks_t event_time, zx_koid_t thread,
+                           uint32_t string_ref, bool cpu_trace, uint64_t arg0,
+                           uint64_t arg1) {
+  trace_thread_ref_t thread_ref =
+      cpu_trace ? GetCpuPseudoThreadRef(thread) : GetThreadRef(thread);
+  trace_string_ref_t name_ref = GetNameRef(probe_names_, "probe", string_ref);
+  trace_arg_t args[] = {
+      trace_make_arg(arg0_name_ref_, trace_make_uint64_arg_value(arg0)),
+      trace_make_arg(arg1_name_ref_, trace_make_uint64_arg_value(arg1))};
   trace_context_write_instant_event_record(
       context_, event_time, &thread_ref, &probe_category_ref_, &name_ref,
       TRACE_SCOPE_THREAD, args, fbl::count_of(args));
@@ -670,6 +742,70 @@ bool Importer::HandleVcpuUnblock(trace_ticks_t event_time, zx_koid_t thread,
   return true;
 }
 
+bool Importer::HandleDurationBegin(trace_ticks_t event_time, zx_koid_t thread,
+                                   uint32_t string_ref, bool cpu_trace) {
+  trace_thread_ref_t thread_ref =
+      cpu_trace ? GetCpuPseudoThreadRef(thread) : GetThreadRef(thread);
+  if (!trace_is_unknown_thread_ref(&thread_ref)) {
+    trace_string_ref_t name_ref = GetNameRef(probe_names_, "probe", string_ref);
+    trace_context_write_duration_begin_event_record(
+        context_, event_time, &thread_ref, &sched_category_ref_, &name_ref,
+        nullptr, 0u);
+  }
+
+  return true;
+}
+
+bool Importer::HandleDurationBegin(trace_ticks_t event_time, zx_koid_t thread,
+                                   uint32_t string_ref, bool cpu_trace,
+                                   uint64_t arg0, uint64_t arg1) {
+  trace_thread_ref_t thread_ref =
+      cpu_trace ? GetCpuPseudoThreadRef(thread) : GetThreadRef(thread);
+  if (!trace_is_unknown_thread_ref(&thread_ref)) {
+    trace_arg_t args[] = {
+        trace_make_arg(arg0_name_ref_, trace_make_uint64_arg_value(arg0)),
+        trace_make_arg(arg1_name_ref_, trace_make_uint64_arg_value(arg1))};
+    trace_string_ref_t name_ref = GetNameRef(probe_names_, "probe", string_ref);
+    trace_context_write_duration_begin_event_record(
+        context_, event_time, &thread_ref, &sched_category_ref_, &name_ref,
+        args, 2u);
+  }
+
+  return true;
+}
+
+bool Importer::HandleDurationEnd(trace_ticks_t event_time, zx_koid_t thread,
+                                 uint32_t string_ref, bool cpu_trace) {
+  trace_thread_ref_t thread_ref =
+      cpu_trace ? GetCpuPseudoThreadRef(thread) : GetThreadRef(thread);
+  if (!trace_is_unknown_thread_ref(&thread_ref)) {
+    trace_string_ref_t name_ref = GetNameRef(probe_names_, "probe", string_ref);
+    trace_context_write_duration_end_event_record(
+        context_, event_time, &thread_ref, &sched_category_ref_, &name_ref,
+        nullptr, 0u);
+  }
+
+  return true;
+}
+
+bool Importer::HandleDurationEnd(trace_ticks_t event_time, zx_koid_t thread,
+                                 uint32_t string_ref, bool cpu_trace,
+                                 uint64_t arg0, uint64_t arg1) {
+  trace_thread_ref_t thread_ref =
+      cpu_trace ? GetCpuPseudoThreadRef(thread) : GetThreadRef(thread);
+  if (!trace_is_unknown_thread_ref(&thread_ref)) {
+    trace_arg_t args[] = {
+        trace_make_arg(arg0_name_ref_, trace_make_uint64_arg_value(arg0)),
+        trace_make_arg(arg1_name_ref_, trace_make_uint64_arg_value(arg1))};
+    trace_string_ref_t name_ref = GetNameRef(probe_names_, "probe", string_ref);
+    trace_context_write_duration_end_event_record(
+        context_, event_time, &thread_ref, &irq_category_ref_, &name_ref, args,
+        2u);
+  }
+
+  return true;
+}
+
 trace_thread_ref_t Importer::GetCpuCurrentThreadRef(
     trace_cpu_number_t cpu_number) {
   if (cpu_number >= cpu_infos_.size())
@@ -716,6 +852,20 @@ const trace_string_ref_t& Importer::GetNameRef(
 const trace_thread_ref_t& Importer::GetThreadRef(zx_koid_t thread) {
   auto it = thread_refs_.find(thread);
   if (it == thread_refs_.end()) {
+    std::tie(it, std::ignore) = thread_refs_.emplace(
+        thread, trace_make_inline_thread_ref(kNoProcess, thread));
+  }
+  return it->second;
+}
+
+const trace_thread_ref_t& Importer::GetCpuPseudoThreadRef(
+    trace_cpu_number_t cpu) {
+  const zx_koid_t thread = kKernelPseudoCpuBase + cpu;
+  auto it = thread_refs_.find(thread);
+  if (it == thread_refs_.end()) {
+    fbl::String label = fbl::StringPrintf("CPU %d events:", cpu);
+    HandleThreadName(thread, kNoProcess, label);
+
     std::tie(it, std::ignore) = thread_refs_.emplace(
         thread, trace_make_inline_thread_ref(kNoProcess, thread));
   }
