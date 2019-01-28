@@ -9,10 +9,14 @@
 //! [modules](https://fuchsia.googlesource.com/docs/+/HEAD/glossary.md#module) in
 //! [Rust](https://www.rust-lang.org/).
 
-#![deny(missing_docs)]
+//#![deny(missing_docs)]
 
 mod app;
 mod canvas;
+mod facets;
+mod geometry;
+mod layout;
+mod setting;
 mod view;
 
 pub use crate::{
@@ -21,6 +25,7 @@ pub use crate::{
         Canvas, Color, FontDescription, FontFace, Paint, PixelSink, Point, Rect,
         SharedBufferPixelSink, Size,
     },
+    setting::Setting,
     view::{
         ViewAssistant, ViewAssistantContext, ViewAssistantPtr, ViewController, ViewKey,
         ViewMessages,

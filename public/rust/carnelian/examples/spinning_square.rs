@@ -3,7 +3,7 @@
 // found in the LICENSE file.
 
 use carnelian::{
-    App, AppAssistant, ViewAssistant, ViewAssistantContext, ViewAssistantPtr, ViewKey,
+    App, AppAssistant, Setting, ViewAssistant, ViewAssistantContext, ViewAssistantPtr, ViewKey,
     ViewMessages, APP,
 };
 use failure::Error;
@@ -25,6 +25,7 @@ impl AppAssistant for SpinningSquareAppAssistant {
     fn create_view_assistant(&mut self, session: &SessionPtr) -> Result<ViewAssistantPtr, Error> {
         Ok(Mutex::new(RefCell::new(Box::new(
             SpinningSquareViewAssistant {
+                setting: Setting::new()?,
                 background_node: ShapeNode::new(session.clone()),
                 spinning_square_node: ShapeNode::new(session.clone()),
                 width: 0.0,
@@ -36,6 +37,8 @@ impl AppAssistant for SpinningSquareAppAssistant {
 }
 
 struct SpinningSquareViewAssistant {
+    #[allow(unused)]
+    setting: Setting,
     background_node: ShapeNode,
     spinning_square_node: ShapeNode,
     width: f32,
