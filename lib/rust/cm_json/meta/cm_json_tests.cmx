@@ -1,5 +1,0 @@
-{
-    "program": {
-        "binary": "test/cm_json_tests"
-    }
-}

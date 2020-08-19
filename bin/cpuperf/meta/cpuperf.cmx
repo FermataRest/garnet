@@ -1,9 +1,0 @@
-{
-    "program": {
-        "binary": "bin/cpuperf"
-    },
-    "sandbox": {
-        "dev": [ "sys/cpu-trace" ],
-        "features": [ "persistent-storage", "system-temp" ]
-    }
-}

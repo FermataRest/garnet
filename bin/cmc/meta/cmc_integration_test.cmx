@@ -1,5 +1,0 @@
-{
-    "program": {
-        "binary": "test/cmc_integration_test"
-    }
-}
